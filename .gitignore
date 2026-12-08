@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# CodeMyCode runtime state (chats, checkpoints, memories and permissions)
+.codemycode/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

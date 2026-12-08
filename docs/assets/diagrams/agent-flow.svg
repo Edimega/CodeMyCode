@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2200" height="1450" viewBox="0 0 2200 1450" role="img" aria-labelledby="title desc">
+  <title id="title">CodeMyCode agent flow</title>
+  <desc id="desc">Wide organizational flow diagram showing how CodeMyCode agents delegate work from the user to CEO, technical, product, marketing, and support branches.</desc>
+  <defs>
+    <style>
+      .bg { fill: #070b16; }
+      .frame { fill: #0a1020; stroke: #223456; stroke-width: 1.4; }
+      .panel { fill: #0d1528; stroke: #243957; stroke-width: 1.2; }
+      .panel-title { fill: #9fb2d6; font: 800 14px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+      .title { fill: #f7f9ff; font: 800 38px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .subtitle { fill: #a7b7d6; font: 500 16px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .node-title { fill: #f8fbff; font: 800 18px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .node-sub { fill: #aab8d3; font: 500 12px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .note { fill: #9fafca; font: 500 13px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .node { stroke-width: 1.5; rx: 16; }
+      .user { fill: #151a31; stroke: #8b5cf6; }
+      .ceo { fill: #101f3d; stroke: #22d3ee; }
+      .tech { fill: #101c31; stroke: #38a7ff; }
+      .impl { fill: #0f1f2c; stroke: #22c55e; }
+      .product { fill: #191638; stroke: #a855f7; }
+      .marketing { fill: #20172e; stroke: #f59e0b; }
+      .support { fill: #111f31; stroke: #38bdf8; }
+      .leaf { fill: #101827; stroke: #667896; }
+      .edge { fill: none; stroke: #60708f; stroke-width: 2.2; marker-end: url(#arrow); }
+      .edge-main { fill: none; stroke: #22d3ee; stroke-width: 2.7; marker-end: url(#arrowMain); }
+      .edge-tech { fill: none; stroke: #38a7ff; stroke-width: 2.3; marker-end: url(#arrowTech); }
+      .edge-product { fill: none; stroke: #a855f7; stroke-width: 2.3; marker-end: url(#arrowProduct); }
+      .edge-marketing { fill: none; stroke: #f59e0b; stroke-width: 2.3; marker-end: url(#arrowMarketing); }
+      .edge-support { fill: none; stroke: #38bdf8; stroke-width: 2.3; marker-end: url(#arrowSupport); }
+      .edge-handoff { fill: none; stroke: #f59e0b; stroke-width: 2.5; stroke-dasharray: 10 9; marker-end: url(#arrowMarketing); }
+      .legend { fill: #101827; stroke: #2b3e5d; stroke-width: 1.1; }
+      .dot-tech { fill: #38a7ff; }
+      .dot-product { fill: #a855f7; }
+      .dot-marketing { fill: #f59e0b; }
+      .dot-support { fill: #38bdf8; }
+      .dot-impl { fill: #22c55e; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10z" fill="#60708f"/>
+    </marker>
+    <marker id="arrowMain" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10z" fill="#22d3ee"/>
+    </marker>
+    <marker id="arrowTech" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10z" fill="#38a7ff"/>
+    </marker>
+    <marker id="arrowProduct" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10z" fill="#a855f7"/>
+    </marker>
+    <marker id="arrowMarketing" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10z" fill="#f59e0b"/>
+    </marker>
+    <marker id="arrowSupport" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10z" fill="#38bdf8"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="2200" height="1450"/>
+  <rect class="frame" x="34" y="34" width="2132" height="1382" rx="28"/>
+
+  <text class="title" x="78" y="94">CodeMyCode Agent Flow</text>
+  <text class="subtitle" x="80" y="124">Delegation graph from agents/AGENTS_INDEX.md. The diagram is intentionally wide so each branch has its own lane.</text>
+
+  <rect class="legend" x="1540" y="64" width="560" height="96" rx="12"/>
+  <circle class="dot-tech" cx="1572" cy="96" r="7"/>
+  <text class="note" x="1592" y="101">Technical chain</text>
+  <circle class="dot-product" cx="1744" cy="96" r="7"/>
+  <text class="note" x="1764" y="101">Product chain</text>
+  <circle class="dot-marketing" cx="1916" cy="96" r="7"/>
+  <text class="note" x="1936" y="101">Marketing / SEO</text>
+  <circle class="dot-support" cx="1572" cy="132" r="7"/>
+  <text class="note" x="1592" y="137">Support chain</text>
+  <circle class="dot-impl" cx="1744" cy="132" r="7"/>
+  <text class="note" x="1764" y="137">Implementation agents</text>
+
+  <!-- Root lane -->
+  <rect class="node user" x="980" y="182" width="240" height="78" rx="16"/>
+  <text class="node-title" x="1100" y="215" text-anchor="middle">User</text>
+  <text class="node-sub" x="1100" y="237" text-anchor="middle">request / goal</text>
+
+  <rect class="node ceo" x="980" y="310" width="240" height="84" rx="16"/>
+  <text class="node-title" x="1100" y="344" text-anchor="middle">CEO</text>
+  <text class="node-sub" x="1100" y="367" text-anchor="middle">orchestrates final outcome</text>
+  <path class="edge-main" d="M1100 260 L1100 310"/>
+
+  <!-- Main manager row -->
+  <rect class="node tech" x="220" y="500" width="270" height="86" rx="16"/>
+  <text class="node-title" x="355" y="534" text-anchor="middle">CTO</text>
+  <text class="node-sub" x="355" y="558" text-anchor="middle">engineering owner</text>
+
+  <rect class="node product" x="1240" y="500" width="270" height="86" rx="16"/>
+  <text class="node-title" x="1375" y="534" text-anchor="middle">CPO</text>
+  <text class="node-sub" x="1375" y="558" text-anchor="middle">product owner</text>
+
+  <rect class="node marketing" x="530" y="500" width="250" height="86" rx="16"/>
+  <text class="node-title" x="655" y="534" text-anchor="middle">CMO</text>
+  <text class="node-sub" x="655" y="558" text-anchor="middle">growth owner</text>
+
+  <rect class="node support" x="1880" y="500" width="280" height="86" rx="16"/>
+  <text class="node-title" x="2020" y="534" text-anchor="middle">Customer Success</text>
+  <text class="node-sub" x="2020" y="558" text-anchor="middle">support owner</text>
+
+  <path class="edge-tech" d="M1100 394 C1100 448 355 448 355 500"/>
+  <path class="edge-product" d="M1100 394 C1100 456 1375 456 1375 500"/>
+  <path class="edge-marketing" d="M1100 394 C1100 448 655 448 655 500"/>
+  <path class="edge-support" d="M1100 394 C1100 440 2020 440 2020 500"/>
+
+  <!-- Panels -->
+  <rect class="panel" x="68" y="655" width="850" height="720" rx="22"/>
+  <text class="panel-title" x="100" y="698">Technical branch</text>
+
+  <rect class="panel" x="1250" y="655" width="520" height="560" rx="22"/>
+  <text class="panel-title" x="1282" y="698">Product branch</text>
+
+  <rect class="panel" x="940" y="655" width="280" height="390" rx="22"/>
+  <text class="panel-title" x="972" y="698">Marketing branch</text>
+
+  <rect class="panel" x="1860" y="655" width="270" height="390" rx="22"/>
+  <text class="panel-title" x="1892" y="698">Support branch</text>
+
+  <!-- Technical branch: CTO direct reports -->
+  <rect class="node leaf" x="104" y="740" width="190" height="72" rx="14"/>
+  <text class="node-title" x="199" y="769" text-anchor="middle">Software</text>
+  <text class="node-sub" x="199" y="791" text-anchor="middle">Architect</text>
+
+  <rect class="node leaf" x="326" y="740" width="190" height="72" rx="14"/>
+  <text class="node-title" x="421" y="769" text-anchor="middle">QA Engineer</text>
+  <text class="node-sub" x="421" y="791" text-anchor="middle">validation</text>
+
+  <rect class="node leaf" x="548" y="740" width="210" height="72" rx="14"/>
+  <text class="node-title" x="653" y="769" text-anchor="middle">QA Automation</text>
+  <text class="node-sub" x="653" y="791" text-anchor="middle">automated tests</text>
+
+  <rect class="node tech" x="180" y="910" width="220" height="78" rx="16"/>
+  <text class="node-title" x="290" y="941" text-anchor="middle">Tech Lead</text>
+  <text class="node-sub" x="290" y="964" text-anchor="middle">routes developers</text>
+
+  <rect class="node tech" x="552" y="910" width="250" height="78" rx="16"/>
+  <text class="node-title" x="677" y="941" text-anchor="middle">Implementation</text>
+  <text class="node-sub" x="677" y="964" text-anchor="middle">DevOps / Security</text>
+
+  <path class="edge-tech" d="M355 586 C355 664 199 664 199 740"/>
+  <path class="edge-tech" d="M355 586 C355 664 421 664 421 740"/>
+  <path class="edge-tech" d="M355 586 C355 664 653 664 653 740"/>
+  <path class="edge-tech" d="M355 586 C355 832 290 832 290 910"/>
+  <path class="edge-tech" d="M355 586 C355 832 677 832 677 910"/>
+
+  <!-- Developer lane -->
+  <rect class="node impl" x="110" y="1088" width="172" height="68" rx="14"/>
+  <text class="node-title" x="196" y="1116" text-anchor="middle">Backend</text>
+  <text class="node-sub" x="196" y="1137" text-anchor="middle">Developer</text>
+
+  <rect class="node impl" x="308" y="1088" width="172" height="68" rx="14"/>
+  <text class="node-title" x="394" y="1116" text-anchor="middle">Frontend</text>
+  <text class="node-sub" x="394" y="1137" text-anchor="middle">Developer</text>
+
+  <rect class="node impl" x="506" y="1088" width="172" height="68" rx="14"/>
+  <text class="node-title" x="592" y="1116" text-anchor="middle">Fullstack</text>
+  <text class="node-sub" x="592" y="1137" text-anchor="middle">Developer</text>
+
+  <rect class="node impl" x="704" y="1088" width="172" height="68" rx="14"/>
+  <text class="node-title" x="790" y="1116" text-anchor="middle">Mobile</text>
+  <text class="node-sub" x="790" y="1137" text-anchor="middle">Developer</text>
+
+  <path class="edge-tech" d="M290 988 C290 1040 196 1040 196 1088"/>
+  <path class="edge-tech" d="M290 988 C290 1040 394 1040 394 1088"/>
+  <path class="edge-tech" d="M290 988 C290 1040 592 1040 592 1088"/>
+  <path class="edge-tech" d="M290 988 C290 1040 790 1040 790 1088"/>
+
+  <rect class="node impl" x="510" y="1232" width="172" height="68" rx="14"/>
+  <text class="node-title" x="596" y="1260" text-anchor="middle">DevOps</text>
+  <text class="node-sub" x="596" y="1281" text-anchor="middle">Engineer</text>
+
+  <rect class="node impl" x="714" y="1232" width="172" height="68" rx="14"/>
+  <text class="node-title" x="800" y="1260" text-anchor="middle">Security</text>
+  <text class="node-sub" x="800" y="1281" text-anchor="middle">Engineer</text>
+
+  <path class="edge-tech" d="M677 988 C677 1114 596 1114 596 1232"/>
+  <path class="edge-tech" d="M677 988 C677 1114 800 1114 800 1232"/>
+
+  <!-- Product branch -->
+  <rect class="node product" x="1300" y="740" width="220" height="76" rx="16"/>
+  <text class="node-title" x="1410" y="770" text-anchor="middle">Product Manager</text>
+  <text class="node-sub" x="1410" y="793" text-anchor="middle">requirements flow</text>
+
+  <rect class="node leaf" x="1538" y="740" width="190" height="76" rx="14"/>
+  <text class="node-title" x="1633" y="770" text-anchor="middle">UX Designer</text>
+  <text class="node-sub" x="1633" y="793" text-anchor="middle">experience</text>
+
+  <rect class="node leaf" x="1300" y="880" width="190" height="76" rx="14"/>
+  <text class="node-title" x="1395" y="910" text-anchor="middle">UI Designer</text>
+  <text class="node-sub" x="1395" y="933" text-anchor="middle">visual system</text>
+
+  <rect class="node leaf" x="1538" y="880" width="190" height="76" rx="14"/>
+  <text class="node-title" x="1633" y="910" text-anchor="middle">Technical</text>
+  <text class="node-sub" x="1633" y="933" text-anchor="middle">Writer</text>
+
+  <rect class="node leaf" x="1300" y="1040" width="190" height="76" rx="14"/>
+  <text class="node-title" x="1395" y="1070" text-anchor="middle">Business</text>
+  <text class="node-sub" x="1395" y="1093" text-anchor="middle">Analyst</text>
+
+  <rect class="node leaf" x="1538" y="1040" width="190" height="76" rx="14"/>
+  <text class="node-title" x="1633" y="1070" text-anchor="middle">Product</text>
+  <text class="node-sub" x="1633" y="1093" text-anchor="middle">Owner</text>
+
+  <path class="edge-product" d="M1375 586 C1375 662 1410 662 1410 740"/>
+  <path class="edge-product" d="M1375 586 C1375 662 1633 662 1633 740"/>
+  <path class="edge-product" d="M1375 586 C1375 806 1395 806 1395 880"/>
+  <path class="edge-product" d="M1375 586 C1375 806 1633 806 1633 880"/>
+  <path class="edge-product" d="M1410 816 C1410 940 1395 940 1395 1040"/>
+  <path class="edge-product" d="M1410 816 C1410 940 1633 940 1633 1040"/>
+
+  <!-- Marketing branch -->
+  <rect class="node marketing" x="960" y="760" width="240" height="78" rx="16"/>
+  <text class="node-title" x="1080" y="791" text-anchor="middle">SEO Specialist</text>
+  <text class="node-sub" x="1080" y="814" text-anchor="middle">search + technical handoff</text>
+  <path class="edge-marketing" d="M655 586 C655 656 1080 656 1080 760"/>
+
+  <path class="edge-handoff" d="M960 800 C840 744 640 650 490 552"/>
+  <text class="note" x="938" y="880">SEO can delegate technical execution back to CTO</text>
+
+  <!-- Support branch -->
+  <rect class="node support" x="1898" y="760" width="214" height="78" rx="16"/>
+  <text class="node-title" x="2005" y="791" text-anchor="middle">Customer</text>
+  <text class="node-sub" x="2005" y="814" text-anchor="middle">Support Specialist</text>
+  <path class="edge-support" d="M2020 586 L2005 760"/>
+
+  <!-- Bottom notes -->
+  <rect class="legend" x="958" y="1262" width="1138" height="86" rx="14"/>
+  <text class="note" x="990" y="1296">Typical implementation flow: User -> CEO -> CTO -> Tech Lead -> specialized developer.</text>
+  <text class="note" x="990" y="1322">Managers coordinate and report upward; leaf implementation agents inspect files, write changes, then provide evidence.</text>
+</svg>

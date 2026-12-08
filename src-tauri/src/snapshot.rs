@@ -46,18 +46,47 @@ fn now_secs() -> u64 {
 }
 
 fn should_skip_name(name: &str) -> bool {
-    matches!(
-        name,
-        ".git"
-            | ".codemycode"
-            | "node_modules"
-            | "target"
-            | "dist"
-            | "build"
-            | ".next"
-            | ".cache"
-            | ".DS_Store"
-    )
+    is_sensitive_name(name)
+        || matches!(
+            name,
+            ".git"
+                | ".codemycode"
+                | "node_modules"
+                | "target"
+                | "dist"
+                | "build"
+                | ".next"
+                | ".cache"
+                | ".DS_Store"
+        )
+}
+
+fn is_sensitive_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        ".env.example" | ".env.sample" | ".env.template"
+    ) {
+        return false;
+    }
+    lower == ".env"
+        || lower.starts_with(".env.")
+        || matches!(
+            lower.as_str(),
+            ".netrc"
+                | ".npmrc"
+                | ".pypirc"
+                | "credentials"
+                | "credentials.json"
+                | "secrets.json"
+                | "secrets.yml"
+                | "secrets.yaml"
+                | "id_rsa"
+                | "id_ed25519"
+        )
+        || ["pem", "key", "p12", "pfx"]
+            .iter()
+            .any(|extension| lower.ends_with(&format!(".{}", extension)))
 }
 
 fn workspace_root(workspace: &Path) -> Result<PathBuf, String> {
@@ -126,7 +155,10 @@ fn collect_files(root: &Path, current: &Path, files: &mut Vec<PathBuf>) -> Resul
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if should_skip_name(&name) {
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("Failed to inspect workspace entry: {}", e))?;
+        if should_skip_name(&name) || file_type.is_symlink() {
             continue;
         }
 
@@ -165,7 +197,15 @@ pub fn create_checkpoint(
     kind: &str,
 ) -> Result<SnapshotResult, String> {
     let root = workspace_root(workspace)?;
-    let id = format!("checkpoint_{}_{}_{}", chat_id, turn_id, now_nanos());
+    // Chat ids are user-controlled at the IPC boundary. Keep them out of filesystem path
+    // components even when the database originated in an older, less strict version.
+    let chat_digest = sha256_hex(chat_id.as_bytes());
+    let id = format!(
+        "checkpoint_{}_{}_{}",
+        &chat_digest[..16],
+        turn_id,
+        now_nanos()
+    );
     let checkpoint_dir = root.join(".codemycode").join("checkpoints").join(&id);
     let files_dir = checkpoint_dir.join("files");
     fs::create_dir_all(&files_dir)
@@ -379,6 +419,23 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_never_uses_a_chat_identifier_as_a_path_component() {
+        let root = temp_workspace("opaque-chat-id");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/app.txt"), "safe").unwrap();
+
+        let checkpoint = create_checkpoint(&root, "../../escaped", 1, "after").unwrap();
+        let checkpoints_root = root.join(".codemycode/checkpoints").canonicalize().unwrap();
+        let checkpoint_path = checkpoint.path.canonicalize().unwrap();
+
+        assert!(checkpoint_path.starts_with(checkpoints_root));
+        assert!(!checkpoint.id.contains(".."));
+        assert!(!checkpoint.id.contains('/'));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn checkpoint_restores_one_file_without_removing_other_changes() {
         let root = temp_workspace("single-file-restore");
         fs::create_dir_all(root.join("src")).unwrap();
@@ -418,6 +475,30 @@ mod tests {
 
         assert!(!root.join("src/generated.txt").exists());
         assert!(delete_workspace_file(&root, "../outside.txt").is_err());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn checkpoint_excludes_common_secret_files_but_keeps_templates() {
+        let root = temp_workspace("secret-exclusion");
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::write(root.join(".env"), "TOKEN=real-secret").unwrap();
+        fs::write(root.join(".env.example"), "TOKEN=example").unwrap();
+        fs::write(root.join("config/private.pem"), "private-key").unwrap();
+        fs::write(root.join("config/app.toml"), "safe=true").unwrap();
+
+        let checkpoint = create_checkpoint(&root, "chat", 1, "after").unwrap();
+        let files = list_checkpoint_files(&root, &checkpoint.path).unwrap();
+        let names = files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect::<Vec<_>>();
+
+        assert!(!names.contains(&".env"));
+        assert!(!names.contains(&"config/private.pem"));
+        assert!(names.contains(&".env.example"));
+        assert!(names.contains(&"config/app.toml"));
 
         fs::remove_dir_all(root).unwrap();
     }

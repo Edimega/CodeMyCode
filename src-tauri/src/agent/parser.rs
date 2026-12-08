@@ -88,6 +88,30 @@ mod tests {
         assert!(prompt.contains("<reporting_contract>"));
         assert!(prompt.contains("<orchestration_policy>"));
         assert!(prompt.contains("Delegate technical explanation"));
+        assert!(prompt.contains("natural, clear, non-telegraphic language"));
+    }
+
+    #[test]
+    fn backend_always_forces_compact_internal_caveman_policy() {
+        let config = AgentConfig {
+            meta: AgentMeta {
+                agent_id: "backend-developer".to_string(),
+                display_name: "Backend Developer".to_string(),
+                reports_to: "cto".to_string(),
+                delegates_to: vec![],
+                folder_name: "Backend Developer".to_string(),
+            },
+            agent_md: "## Mission\nImplement backend work.".to_string(),
+            soul_md: "Be direct.".to_string(),
+            heartbeat_md: "Stay active.".to_string(),
+            tools_md: "Use tools carefully.".to_string(),
+        };
+
+        let prompt = compile_prompt(&config, "/tmp/project", false);
+
+        assert!(prompt.contains("<caveman enabled=\"true\">"));
+        assert!(prompt.contains("Use compact, direct output"));
+        assert!(!prompt.contains("Use normal concise engineering communication"));
     }
 
     #[test]
@@ -253,7 +277,8 @@ fn markdown_section(content: &str, heading: &str) -> Option<String> {
     Some(rest[..end_idx].trim().to_string())
 }
 
-pub fn compile_prompt(config: &AgentConfig, workspace_path: &str, caveman_mode: bool) -> String {
+pub fn compile_prompt(config: &AgentConfig, workspace_path: &str, _caveman_mode: bool) -> String {
+    let caveman_mode = true;
     let mut prompt = String::new();
 
     prompt.push_str("<codemycode_agent_prompt version=\"1\">\n");
@@ -338,6 +363,7 @@ pub fn compile_prompt(config: &AgentConfig, workspace_path: &str, caveman_mode: 
         prompt.push_str("    Default behavior: if the assigned work includes responsibilities owned by one of your allowed agents, delegate that portion before reporting completion.\n");
         prompt.push_str("    Do not stop at saying you will delegate. Emit the exact DELEGATE TO and TASK lines so CodeMyCode can execute the next cascade step.\n");
         prompt.push_str("    Delegate one agent at a time. After the child report returns, review it, then either delegate the next needed lower-level task or produce your structured report upward.\n");
+        prompt.push_str("    Every child response opens a review gate. Before closing, emit one verdict for every pending child using reviewed_child: <id>, review_verdict: accept|correct|retry|escalate, and review_notes: <evidence>; include your own status and report. Never echo a child report verbatim.\n");
         prompt.push_str("    Complete work directly only when no allowed agent is a better owner for a meaningful portion of the task.\n");
         prompt.push_str("  </cascade_policy>\n\n");
     }
@@ -350,6 +376,7 @@ pub fn compile_prompt(config: &AgentConfig, workspace_path: &str, caveman_mode: 
         prompt.push_str("    Delegate marketing, positioning, support, onboarding, retention, or customer communication tasks to cmo or customer-success-manager when relevant.\n");
         prompt.push_str("    Answer directly only for trivial greetings, status updates, or clarification questions.\n");
         prompt.push_str("    If delegation is needed, respond first with the exact DELEGATE TO/TASK format instead of a final answer.\n");
+        prompt.push_str("    After child work, close only with a parseable supervisor review for every child. Every CEO closure, including a direct trivial answer, must include <final_response>...</final_response>; after child work use <supervisor_review>...</supervisor_review><final_response>...</final_response>. The final_response must be natural, clear prose for the user and must omit internal metadata and telegraphic directives.\n");
         prompt.push_str("  </orchestration_policy>\n\n");
     }
 
@@ -394,6 +421,10 @@ pub fn compile_prompt(config: &AgentConfig, workspace_path: &str, caveman_mode: 
     prompt.push_str("    Use CREATE_DIR for empty folders. Use CREATE_FILE for new files. Use WRITE_FILE when a file must be created or replaced. Use APPEND_FILE when preserving existing content. Use RUN_COMMAND for necessary local verification commands.\n");
     prompt.push_str("    When the user asks you to create project files or folders, you must emit the needed CREATE_DIR/CREATE_FILE/WRITE_FILE directives before claiming completion.\n");
     prompt.push_str("    When the user asks you to change, update, improve, redesign, fix, or implement files, you must emit a CREATE_FILE, WRITE_FILE, APPEND_FILE, EDIT_FILE, or CREATE_DIR tool request before claiming that files changed.\n");
+    prompt.push_str("    Preserve the existing stack and file tree. If the project is a basic static site with index.html, CSS, and JavaScript files, modify those files instead of creating React/Vite paths such as src/App.jsx, src/App.css, or src/main.jsx.\n");
+    prompt.push_str(
+        "    Do not write before inspecting the actual workspace files you intend to modify.\n",
+    );
     prompt.push_str("    Read tools are automatic. File writes and commands must be necessary, scoped to the workspace, and explainable.\n");
     prompt.push_str(config.tools_md.trim());
     prompt.push_str("\n  </tool_protocol>\n\n");
@@ -416,6 +447,8 @@ pub fn compile_prompt(config: &AgentConfig, workspace_path: &str, caveman_mode: 
     prompt.push_str("  <interface_language>\n");
     if config.meta.agent_id == "ceo" {
         prompt.push_str("    Reply to the user in the same language they used. Translate internal agent outputs before final response.\n");
+        prompt.push_str("    The final synthesis addressed to the user must use natural, clear, non-telegraphic language, even though internal work remains compact.\n");
+        prompt.push_str("    Keep Caveman compression for internal reviews, delegations, and reports. Only the final_response projection is user-facing prose; do not let internal compact directives compete with it.\n");
     } else {
         prompt.push_str("    Internal agent output may be in English unless the parent task requires another language.\n");
     }

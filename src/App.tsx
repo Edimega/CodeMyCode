@@ -1,156 +1,76 @@
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-
 import { Sidebar } from "./components/Sidebar";
+import { AgentTracker } from "./components/AgentTracker";
 import { ChatWindow } from "./components/ChatWindow";
-import { AgentTracker, AgentState } from "./components/AgentTracker";
-
-export type LlmProvider = "OpenAi" | "OpenRouter" | "Gemini" | "CodexOAuth";
-
-export interface LlmConfig {
-  provider: LlmProvider;
-  openai_key: string;
-  openrouter_key: string;
-  gemini_key: string;
-  antigravity_key: string;
-  codex_access_token: string;
-  codex_refresh_token: string;
-  codex_expires_at: number;
-  codex_account_id: string;
-  last_workspace_path: string;
-  model: string;
-}
-
-export interface ChatSession {
-  id: string;
-  title: string;
-  created_at: string;
-  active_branch_id?: string | null;
-  active_turn_id?: number | null;
-}
-
-export interface ChatMessage {
-  id?: number;
-  chat_id: string;
-  turn_id?: number | null;
-  sender: string;
-  content: string;
-  timestamp: string;
-}
-
-export interface ChatBranch {
-  id: string;
-  chat_id: string;
-  name: string;
-  created_from_turn_id?: number | null;
-  head_turn_id?: number | null;
-  is_active: boolean;
-  created_at: string;
-}
-
-export interface ChatTurn {
-  id: number;
-  chat_id: string;
-  branch_id: string;
-  parent_turn_id?: number | null;
-  ordinal: number;
-  user_prompt: string;
-  assistant_response: string;
-  status: string;
-  checkpoint_before_id?: string | null;
-  checkpoint_after_id?: string | null;
-  created_at: string;
-  completed_at?: string | null;
-}
-
-export interface ChatState {
-  chat_id: string;
-  active_branch_id?: string | null;
-  active_turn_id?: number | null;
-  branches: ChatBranch[];
-  turns: ChatTurn[];
-  messages: ChatMessage[];
-}
-
-export type HistoryMode = "replace" | "fork";
-
-export interface TokenMetrics {
-  agent_id: string;
-  prompt_tokens: number;
-  completion_tokens: number;
-  total_tokens: number;
-  caveman_mode: boolean;
-  estimated_saved_tokens: number;
-  savings_percent: number;
-}
-
-export interface TokenStats {
-  calls: number;
-  prompt_tokens: number;
-  completion_tokens: number;
-  total_tokens: number;
-  caveman_calls: number;
-  caveman_completion_tokens: number;
-  estimated_saved_tokens: number;
-}
-
-export interface ToolCallRecord {
-  id?: number;
-  chat_id: string;
-  turn_id?: number | null;
-  agent_id: string;
-  tool_name: string;
-  input: string;
-  output: string;
-  status: string;
-  timestamp: string;
-}
-
-export interface PendingToolApproval {
-  tool_call_id: number;
-  chat_id: string;
-  agent_id: string;
-  tool_name: string;
-  input: string;
-  risk: string;
-  preview: string;
-}
-
-export interface DurableMemory {
-  id?: number;
-  agent_id: string;
-  key: string;
-  observation: string;
-  timestamp: string;
-}
-
-export interface ProjectSkill {
-  name: string;
-  content: string;
-  updated_at: string;
-}
-
-export interface ToolPermissionRule {
-  id?: number;
-  tool_name: string;
-  input: string;
-  scope: string;
-  pattern: string;
-  decision: string;
-  created_at: string;
-}
-
-export interface CheckpointFileChange {
-  relative_path: string;
-  status: "created" | "deleted" | "modified" | "unchanged";
-  before_byte_count?: number | null;
-  after_byte_count?: number | null;
-  before_sha256?: string | null;
-  after_sha256?: string | null;
-}
+import { useI18n } from "./i18n/I18nContext";
+import { translateMessage, type MessageKey } from "./i18n/messages";
+import {
+  createChat,
+  deleteChat,
+  deleteChatToolPermissionRule,
+  deleteDurableMemory,
+  deleteProjectSkill,
+  discoverConnectionModels,
+  forkChatAtTurn,
+  getAgentActivations,
+  getChatRuntimeSettings,
+  getChatState,
+  getChatToolPermissionRules,
+  getChats,
+  getDurableMemories,
+  getToolCalls,
+  invalidateProjectSelection,
+  listProjectSkills,
+  listTurnCheckpointFileChanges,
+  listenAgentEngineEvent,
+  loadConfig,
+  logoutCodex,
+  renameChat,
+  resolveToolApproval,
+  restoreChatTurn,
+  restoreCheckpointFile,
+  rewindChatBeforeTurn,
+  saveConfig,
+  saveDurableMemory,
+  saveProjectSkill,
+  commitProjectSelection,
+  selectProject,
+  sendUserMessage,
+  startCodexOAuthLogin,
+  stopAgents,
+  updateChatRuntimeSettings,
+} from "./ipc/client";
+import {
+  type AgentActivation,
+  type AgentState,
+  type ChatBranch,
+  type ChatMessage,
+  type ChatRuntimeSettings,
+  type ChatRuntimeSettingsPatch,
+  type ChatSession,
+  type ChatState,
+  type ChatTurn,
+  type CheckpointFileChange,
+  type DurableMemory,
+  type EngineEvent,
+  type HistoryMode,
+  type LlmConfig,
+  type ModelCatalog,
+  type ProjectSkill,
+  type RunIdentity,
+  type TokenMetrics,
+  type TokenStats,
+  type ToolApprovalRequest,
+  type ToolCallRecord,
+  type ToolPermissionRule,
+  CODEMYCODE_SECRET_PLACEHOLDER,
+  createDefaultChatRuntimeSettings,
+  createDefaultLlmConfig,
+  cloneLlmConfig,
+  redactConfigForUi,
+} from "./ipc/contracts";
 
 const emptyTokenStats = (): TokenStats => ({
   calls: 0,
@@ -172,8 +92,141 @@ const addTokenMetrics = (stats: TokenStats, metrics: TokenMetrics): TokenStats =
   estimated_saved_tokens: stats.estimated_saved_tokens + metrics.estimated_saved_tokens,
 });
 
-function App() {
-  const [workspacePath, setWorkspacePath] = useState<string>("");
+const errorMessage = (error: unknown): string => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  try {
+    return JSON.stringify(error) ?? String(error);
+  } catch {
+    return String(error);
+  }
+};
+
+const errorCode = (error: unknown): string | null => {
+  if (typeof error !== "object" || error === null || !("code" in error)) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
+};
+
+const isRevisionConflict = (error: unknown): boolean =>
+  errorCode(error) === "revision_conflict" || errorCode(error) === "config_revision_conflict";
+
+const isProjectSwitchError = (error: unknown): boolean =>
+  errorCode(error) === "stale_project_generation" || errorCode(error) === "project_switch_in_progress";
+
+const CHECKPOINT_STATUS_KEYS: Record<CheckpointFileChange["status"], MessageKey> = {
+  created: "checkpoint.statusCreated",
+  deleted: "checkpoint.statusDeleted",
+  modified: "checkpoint.statusModified",
+  unchanged: "checkpoint.statusUnchanged",
+};
+
+const permissionLabelKey = (value: string): MessageKey | null => {
+  const normalized = value.toLowerCase();
+  if (normalized === "allow") return "knowledge.permissionAllow";
+  if (normalized === "deny") return "knowledge.permissionDeny";
+  if (normalized === "ask") return "knowledge.permissionAsk";
+  if (normalized === "exact") return "knowledge.scopeExact";
+  if (normalized === "path_prefix") return "knowledge.scopePathPrefix";
+  return null;
+};
+
+const displayAgentId = (agentId: string): string => agentId.replace(/[-_]/g, " ");
+
+interface SettingsOperation {
+  projectGeneration: number;
+  chatId: string;
+  version: number;
+  settings: ChatRuntimeSettings;
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
+interface ChatSettingsQueue {
+  projectGeneration: number;
+  chatId: string;
+  persisted: ChatRuntimeSettings;
+  optimistic: ChatRuntimeSettings;
+  operations: SettingsOperation[];
+  nextVersion: number;
+  running: boolean;
+  failed: boolean;
+}
+
+const mergeChatRuntimeSettings = (
+  current: ChatRuntimeSettings,
+  patch: ChatRuntimeSettingsPatch,
+): ChatRuntimeSettings => ({
+  ...current,
+  route: { ...current.route, ...(patch.route ?? {}) },
+  policy: { ...current.policy, ...(patch.policy ?? {}) },
+  language: patch.language ?? current.language,
+  revision: current.revision,
+});
+
+const discoveryConnectionFingerprint = (connection: LlmConfig["runtime"]["connections"][number]): string => JSON.stringify({
+  id: connection.id,
+  provider: connection.provider,
+  enabled: connection.enabled,
+  base_url: connection.base_url,
+  default_model: connection.default_model,
+  discovery_mode: connection.discovery_mode,
+  manual_models: connection.manual_models,
+  credential_present: Boolean(connection.api_key),
+});
+
+interface DiscoveryIdentity {
+  projectGeneration: number;
+  configRevision: number;
+  connectionId: string;
+  fingerprint: string;
+}
+
+interface DiscoveryRequest {
+  identity: DiscoveryIdentity;
+  promise: Promise<void>;
+}
+
+const discoveryKey = (projectGeneration: number, connectionId: string): string =>
+  `${projectGeneration}:${connectionId}`;
+
+const sameDiscoveryIdentity = (left: DiscoveryIdentity | undefined, right: DiscoveryIdentity): boolean => Boolean(
+  left
+  && left.projectGeneration === right.projectGeneration
+  && left.configRevision === right.configRevision
+  && left.connectionId === right.connectionId
+  && left.fingerprint === right.fingerprint,
+);
+
+interface RuntimeSettingsEntry {
+  projectGeneration: number;
+  settings: ChatRuntimeSettings;
+}
+
+interface ChatIntent {
+  projectGeneration: number;
+  epoch: number;
+  chatId: string;
+}
+
+const settingsQueueKey = (projectGeneration: number, chatId: string): string =>
+  `${projectGeneration}:${chatId}`;
+
+const sameRunIdentity = (left: RunIdentity | undefined, right: RunIdentity): boolean => Boolean(
+  left
+  && left.project_generation === right.project_generation
+  && left.chat_id === right.chat_id
+  && left.run_id === right.run_id,
+);
+
+const App = () => {
+  const { t, setLanguage, isLoading: isI18nLoading } = useI18n();
+  const [workspacePath, setWorkspacePath] = useState("");
   const [chats, setChats] = useState<ChatSession[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [activeBranchId, setActiveBranchId] = useState<string | null>(null);
@@ -181,8 +234,8 @@ function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [branches, setBranches] = useState<ChatBranch[]>([]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const [processingChatIds, setProcessingChatIds] = useState<string[]>([]);
-  const [cavemanMode, setCavemanMode] = useState<boolean>(true);
+  const [runtimeSettings, setRuntimeSettings] = useState<ChatRuntimeSettings | null>(null);
+  const [processingRunsByChat, setProcessingRunsByChat] = useState<Record<string, RunIdentity>>({});
   const [historyMode, setHistoryMode] = useState<HistoryMode>("replace");
   const [agentStates, setAgentStates] = useState<AgentState[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
@@ -192,263 +245,563 @@ function App() {
   const [chatLogs, setChatLogs] = useState<Record<string, string[]>>({});
   const [chatToolCalls, setChatToolCalls] = useState<Record<string, ToolCallRecord[]>>({});
   const [chatTokenStats, setChatTokenStats] = useState<Record<string, TokenStats>>({});
-  const [isCodexLoginBusy, setIsCodexLoginBusy] = useState<boolean>(false);
-  const [pendingToolApproval, setPendingToolApproval] = useState<PendingToolApproval | null>(null);
-  const [approvalBusy, setApprovalBusy] = useState<boolean>(false);
-  const [rememberToolDecision, setRememberToolDecision] = useState<boolean>(false);
+  const [config, setConfig] = useState<LlmConfig>(createDefaultLlmConfig);
+  const [isCodexLoginBusy, setIsCodexLoginBusy] = useState(false);
+  const [modelCatalogs, setModelCatalogs] = useState<Record<string, ModelCatalog>>({});
+  const [catalogLoading, setCatalogLoading] = useState<Record<string, boolean>>({});
+  const [catalogErrors, setCatalogErrors] = useState<Record<string, string | null>>({});
+  const [catalogStale, setCatalogStale] = useState<Record<string, boolean>>({});
+  const [settingsBusyByChat, setSettingsBusyByChat] = useState<Record<string, boolean>>({});
+  const [settingsErrorsByChat, setSettingsErrorsByChat] = useState<Record<string, string | null>>({});
+  const [pendingToolApprovals, setPendingToolApprovals] = useState<Record<string, ToolApprovalRequest>>({});
+  const [activeApprovalId, setActiveApprovalId] = useState<string | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [rememberToolDecision, setRememberToolDecision] = useState(false);
   const [rememberToolScope, setRememberToolScope] = useState<"exact" | "path_prefix">("exact");
-  const [showKnowledge, setShowKnowledge] = useState<boolean>(false);
+  const [showKnowledge, setShowKnowledge] = useState(false);
   const [knowledgeTab, setKnowledgeTab] = useState<"memory" | "skills" | "permissions">("memory");
   const [memories, setMemories] = useState<DurableMemory[]>([]);
   const [skills, setSkills] = useState<ProjectSkill[]>([]);
   const [permissionRules, setPermissionRules] = useState<ToolPermissionRule[]>([]);
   const [memoryDraft, setMemoryDraft] = useState<DurableMemory>({ agent_id: "ceo", key: "", observation: "", timestamp: "" });
   const [skillDraft, setSkillDraft] = useState<ProjectSkill>({ name: "", content: "", updated_at: "" });
-  const [knowledgeBusy, setKnowledgeBusy] = useState<boolean>(false);
-  const [showCheckpointFiles, setShowCheckpointFiles] = useState<boolean>(false);
+  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
+  const [showCheckpointFiles, setShowCheckpointFiles] = useState(false);
   const [checkpointTurnId, setCheckpointTurnId] = useState<number | null>(null);
   const [checkpointFiles, setCheckpointFiles] = useState<CheckpointFileChange[]>([]);
-  const [checkpointFilter, setCheckpointFilter] = useState<string>("");
+  const [checkpointFilter, setCheckpointFilter] = useState("");
   const [checkpointRestoreTarget, setCheckpointRestoreTarget] = useState<"before" | "after">("before");
-  const [checkpointBusy, setCheckpointBusy] = useState<boolean>(false);
+  const [checkpointBusy, setCheckpointBusy] = useState(false);
   const activeChatIdRef = useRef<string | null>(null);
-  
-  const [config, setConfig] = useState<LlmConfig>({
-    provider: "OpenRouter",
-    openai_key: "",
-    openrouter_key: "",
-    gemini_key: "",
-    antigravity_key: "",
-    codex_access_token: "",
-    codex_refresh_token: "",
-    codex_expires_at: 0,
-    codex_account_id: "",
-    last_workspace_path: "",
-    model: "google/gemini-2.5-flash",
-  });
+  const workspacePathRef = useRef("");
+  const projectGenerationRef = useRef<number | null>(null);
+  const projectSelectionEpochRef = useRef(0);
+  const chatSelectionEpochRef = useRef(0);
+  const explicitWorkspaceRequestEpochRef = useRef<number | null>(null);
+  const chatIntentRef = useRef<ChatIntent | null>(null);
+  const projectSelectionQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const configRevisionRef = useRef(0);
+  const canonicalConfigRef = useRef<LlmConfig>(createDefaultLlmConfig());
+  const runtimeSettingsRef = useRef<ChatRuntimeSettings | null>(null);
+  const chatRuntimeSettingsRef = useRef<Map<string, RuntimeSettingsEntry>>(new Map());
+  const settingsQueuesRef = useRef<Map<string, ChatSettingsQueue>>(new Map());
+  const discoveryInFlightRef = useRef<Map<string, DiscoveryRequest>>(new Map());
+  const discoveryLatestRef = useRef<Map<string, DiscoveryIdentity>>(new Map());
+  const oauthOperationIdRef = useRef(0);
+  const oauthBusyOperationRef = useRef<number | null>(null);
+  const knowledgeLoadEpochRef = useRef(0);
+  const processingRunsRef = useRef<Record<string, RunIdentity>>({});
+  const bootstrapConfigPromiseRef = useRef<Promise<LlmConfig> | null>(null);
+  const bootstrapResultEpochRef = useRef<number | null>(null);
+
+  const processingChatIds = Object.keys(processingRunsByChat);
+
+  const isProjectGenerationActive = (projectGeneration: number): boolean =>
+    projectGenerationRef.current === projectGeneration;
+
+  const isCurrentProjectWorkspace = (projectGeneration: number, expectedWorkspacePath: string): boolean =>
+    isProjectGenerationActive(projectGeneration) && workspacePathRef.current === expectedWorkspacePath;
+
+  const isCurrentChatOperation = (
+    projectGeneration: number,
+    chatId: string,
+    selectionEpoch: number,
+    expectedWorkspacePath?: string,
+  ): boolean =>
+    isProjectGenerationActive(projectGeneration)
+    && (expectedWorkspacePath === undefined || workspacePathRef.current === expectedWorkspacePath)
+    && activeChatIdRef.current === chatId
+    && chatSelectionEpochRef.current === selectionEpoch
+    && chatIntentRef.current?.projectGeneration === projectGeneration
+    && chatIntentRef.current?.epoch === selectionEpoch
+    && chatIntentRef.current?.chatId === chatId;
+
+  const isCurrentChatIntent = (intent: ChatIntent): boolean =>
+    isProjectGenerationActive(intent.projectGeneration)
+    && chatSelectionEpochRef.current === intent.epoch
+    && chatIntentRef.current?.projectGeneration === intent.projectGeneration
+    && chatIntentRef.current?.epoch === intent.epoch
+    && chatIntentRef.current?.chatId === intent.chatId;
+
+  const currentProjectGeneration = (): number | null => projectGenerationRef.current;
+
+  const sameProjectContext = (dispatchedGeneration: number | null): boolean =>
+    dispatchedGeneration === currentProjectGeneration();
+
+  const activeProjectForEffects = (dispatchedGeneration: number | null): boolean =>
+    dispatchedGeneration !== null && isProjectGenerationActive(dispatchedGeneration);
+
+  const rejectSettingsQueues = (message: string): void => {
+    const error = new Error(message);
+    settingsQueuesRef.current.forEach(queue => {
+      queue.operations.splice(0).forEach(operation => operation.reject(error));
+      queue.failed = true;
+    });
+    settingsQueuesRef.current.clear();
+  };
+
+  const clearProjectScopedState = (): void => {
+    chatSelectionEpochRef.current += 1;
+    chatIntentRef.current = null;
+    knowledgeLoadEpochRef.current += 1;
+    rejectSettingsQueues("The project changed while chat settings were being saved.");
+    invalidateProjectSelection();
+    projectGenerationRef.current = null;
+    activeChatIdRef.current = null;
+    workspacePathRef.current = "";
+    processingRunsRef.current = {};
+    setProcessingRunsByChat({});
+    runtimeSettingsRef.current = null;
+    chatRuntimeSettingsRef.current.clear();
+    settingsQueuesRef.current.clear();
+    discoveryInFlightRef.current.clear();
+    discoveryLatestRef.current.clear();
+
+    setActiveChatId(null);
+    setWorkspacePath("");
+    setChats([]);
+    setActiveBranchId(null);
+    setActiveTurnId(null);
+    setMessages([]);
+    setBranches([]);
+    setTurns([]);
+    setRuntimeSettings(null);
+    setHistoryMode("replace");
+    setAgentStates([]);
+    setLogs([]);
+    setToolCalls([]);
+    setTokenStats(emptyTokenStats());
+    setChatAgentStates({});
+    setChatLogs({});
+    setChatToolCalls({});
+    setChatTokenStats({});
+    setModelCatalogs({});
+    setCatalogLoading({});
+    setCatalogErrors({});
+    setCatalogStale({});
+    setSettingsBusyByChat({});
+    setSettingsErrorsByChat({});
+    setPendingToolApprovals({});
+    setActiveApprovalId(null);
+    setApprovalBusy(false);
+    setRememberToolDecision(false);
+    setRememberToolScope("exact");
+    setMemories([]);
+    setSkills([]);
+    setPermissionRules([]);
+    setMemoryDraft({ agent_id: "ceo", key: "", observation: "", timestamp: "" });
+    setSkillDraft({ name: "", content: "", updated_at: "" });
+    setKnowledgeBusy(false);
+    setShowKnowledge(false);
+    setShowCheckpointFiles(false);
+    setCheckpointTurnId(null);
+    setCheckpointFiles([]);
+    setCheckpointFilter("");
+    setCheckpointRestoreTarget("before");
+    setCheckpointBusy(false);
+  };
+
+  const resetChatScopedStateForIntent = (): void => {
+    knowledgeLoadEpochRef.current += 1;
+    setPermissionRules([]);
+    setShowKnowledge(false);
+    setKnowledgeBusy(false);
+    setShowCheckpointFiles(false);
+    setCheckpointTurnId(null);
+    setCheckpointFiles([]);
+    setCheckpointFilter("");
+    setCheckpointRestoreTarget("before");
+    setCheckpointBusy(false);
+    setActiveApprovalId(null);
+    setApprovalBusy(false);
+    setRememberToolDecision(false);
+    setRememberToolScope("exact");
+  };
+
+  const reconcileDiscoveryStateForConfigChange = (previous: LlmConfig, candidate: LlmConfig): void => {
+    const projectGeneration = currentProjectGeneration();
+    if (projectGeneration === null) return;
+
+    const previousConnections = new Map(previous.runtime.connections.map(connection => [connection.id, discoveryConnectionFingerprint(connection)]));
+    const currentConnections = new Map(candidate.runtime.connections.map(connection => [connection.id, connection]));
+    const changedConnectionIds = new Set<string>();
+    new Set([...previousConnections.keys(), ...currentConnections.keys()]).forEach(id => {
+      const current = currentConnections.get(id);
+      if (!current || discoveryConnectionFingerprint(current) !== previousConnections.get(id)) changedConnectionIds.add(id);
+    });
+
+    for (const [key, identity] of discoveryLatestRef.current) {
+      if (identity.projectGeneration !== projectGeneration) continue;
+      const current = currentConnections.get(identity.connectionId);
+      if (!current || changedConnectionIds.has(identity.connectionId)) discoveryLatestRef.current.delete(key);
+    }
+
+    const validConnectionIds = new Set(currentConnections.keys());
+    setModelCatalogs(previousCatalogs => Object.fromEntries(
+      Object.entries(previousCatalogs).filter(([id]) => validConnectionIds.has(id) && !changedConnectionIds.has(id)),
+    ));
+    setCatalogLoading(previousLoading => Object.fromEntries(
+      Object.entries(previousLoading).filter(([id]) => validConnectionIds.has(id) && !changedConnectionIds.has(id)),
+    ));
+    setCatalogErrors(previousErrors => Object.fromEntries(
+      Object.entries(previousErrors).filter(([id]) => validConnectionIds.has(id) && !changedConnectionIds.has(id)),
+    ));
+    setCatalogStale(previousStale => {
+      const next = Object.fromEntries(
+        Object.entries(previousStale).filter(([id]) => validConnectionIds.has(id) && !changedConnectionIds.has(id)),
+      );
+      candidate.runtime.connections.forEach(connection => {
+        if (changedConnectionIds.has(connection.id)) next[connection.id] = true;
+      });
+      return next;
+    });
+  };
+
+  const invalidateDiscoveryConnections = (connectionIds: Iterable<string>): void => {
+    const ids = new Set(connectionIds);
+    const projectGeneration = currentProjectGeneration();
+    if (projectGeneration === null || ids.size === 0) return;
+
+    for (const [key, identity] of discoveryLatestRef.current) {
+      if (identity.projectGeneration === projectGeneration && ids.has(identity.connectionId)) discoveryLatestRef.current.delete(key);
+    }
+    for (const [key, request] of discoveryInFlightRef.current) {
+      if (request.identity.projectGeneration === projectGeneration && ids.has(request.identity.connectionId)) discoveryInFlightRef.current.delete(key);
+    }
+
+    const validConnectionIds = new Set(canonicalConfigRef.current.runtime.connections.map(connection => connection.id));
+    setModelCatalogs(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
+    setCatalogLoading(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
+    setCatalogErrors(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
+    setCatalogStale(previous => {
+      const next = { ...previous };
+      ids.forEach(id => {
+        if (validConnectionIds.has(id)) next[id] = true;
+        else delete next[id];
+      });
+      return next;
+    });
+  };
+
+  const acceptConfigSnapshot = (candidate: LlmConfig): boolean => {
+    if (candidate.config_revision < configRevisionRef.current) return false;
+    const previous = canonicalConfigRef.current;
+    configRevisionRef.current = candidate.config_revision;
+    canonicalConfigRef.current = candidate;
+    reconcileDiscoveryStateForConfigChange(previous, candidate);
+    setConfig(candidate);
+    setLanguage(candidate.ui_language);
+    return true;
+  };
+
+  const reconcileGlobalConfig = async (candidate?: LlmConfig): Promise<LlmConfig> => {
+    if (candidate && acceptConfigSnapshot(redactConfigForUi(candidate))) return canonicalConfigRef.current;
+    try {
+      const loaded = redactConfigForUi(await loadConfig());
+      if (acceptConfigSnapshot(loaded)) return canonicalConfigRef.current;
+    } catch {
+      // The caller decides whether an unavailable reconciliation is user-visible.
+    }
+    return canonicalConfigRef.current;
+  };
 
   const activeChatProcessing = activeChatId ? processingChatIds.includes(activeChatId) : false;
+  const settingsBusy = activeChatId ? Boolean(settingsBusyByChat[activeChatId]) : false;
+  const settingsError = activeChatId ? settingsErrorsByChat[activeChatId] ?? null : null;
 
-  const addProcessingChat = (chatId: string) => {
-    setProcessingChatIds(prev => prev.includes(chatId) ? prev : [...prev, chatId]);
+  const addProcessingRun = (identity: RunIdentity) => {
+    processingRunsRef.current = { ...processingRunsRef.current, [identity.chat_id]: identity };
+    setProcessingRunsByChat(previous => ({ ...previous, [identity.chat_id]: identity }));
   };
 
-  const removeProcessingChat = (chatId: string) => {
-    setProcessingChatIds(prev => prev.filter(id => id !== chatId));
+  const removeProcessingRun = (identity: RunIdentity) => {
+    if (!sameRunIdentity(processingRunsRef.current[identity.chat_id], identity)) return;
+    const next = { ...processingRunsRef.current };
+    delete next[identity.chat_id];
+    processingRunsRef.current = next;
+    setProcessingRunsByChat(previous => {
+      if (!sameRunIdentity(previous[identity.chat_id], identity)) return previous;
+      const updated = { ...previous };
+      delete updated[identity.chat_id];
+      return updated;
+    });
   };
 
-  const appendChatLog = (chatId: string, line: string) => {
-    setChatLogs(prev => ({
-      ...prev,
-      [chatId]: [...(prev[chatId] ?? []), line],
-    }));
-    if (activeChatIdRef.current === chatId) {
-      setLogs(prev => [...prev, line]);
-    }
+  const appendChatLog = (chatId: string, line: string, projectGeneration = projectGenerationRef.current) => {
+    if (projectGeneration === null || !isProjectGenerationActive(projectGeneration)) return;
+    setChatLogs(previous => ({ ...previous, [chatId]: [...(previous[chatId] ?? []), line] }));
+    if (activeChatIdRef.current === chatId) setLogs(previous => [...previous, line]);
   };
 
-  const applyChatState = (state: ChatState) => {
+  const applyRuntimeSettings = (settings: ChatRuntimeSettings, projectGeneration = projectGenerationRef.current) => {
+    if (projectGeneration === null || !isProjectGenerationActive(projectGeneration)) return;
+    chatRuntimeSettingsRef.current.set(settings.chat_id, { projectGeneration, settings });
+    runtimeSettingsRef.current = settings;
+    if (activeChatIdRef.current === settings.chat_id) setRuntimeSettings(settings);
+    setChats(previous => previous.map(chat => chat.id === settings.chat_id ? { ...chat, runtime_settings: settings } : chat));
+  };
+
+  const applyChatState = (state: ChatState, projectGeneration: number): boolean => {
+    if (!isProjectGenerationActive(projectGeneration)) return false;
+    const backendSettings = state.runtime_settings ?? createDefaultChatRuntimeSettings(state.chat_id);
+    const queuedSettings = settingsQueuesRef.current.get(settingsQueueKey(projectGeneration, state.chat_id));
+    const settings = queuedSettings && (queuedSettings.running || queuedSettings.operations.length > 0 || queuedSettings.failed)
+      ? queuedSettings.optimistic
+      : backendSettings;
+    chatRuntimeSettingsRef.current.set(state.chat_id, { projectGeneration, settings });
     activeChatIdRef.current = state.chat_id;
+    runtimeSettingsRef.current = settings;
     setActiveChatId(state.chat_id);
     setActiveBranchId(state.active_branch_id ?? null);
     setActiveTurnId(state.active_turn_id ?? null);
     setBranches(state.branches);
     setTurns(state.turns);
     setMessages(state.messages);
+    setRuntimeSettings(settings);
+    return true;
   };
 
   useEffect(() => {
     activeChatIdRef.current = activeChatId;
   }, [activeChatId]);
 
-  const openWorkspacePath = async (path: string, restored = false) => {
-    const chatSessions: ChatSession[] = await invoke("select_project", { projectPath: path });
-    setWorkspacePath(path);
-    setChats(chatSessions);
-    setConfig(prev => ({ ...prev, last_workspace_path: path }));
-    setActiveBranchId(null);
-    setActiveTurnId(null);
-    setBranches([]);
-    setTurns([]);
-    setProcessingChatIds([]);
-    setChatAgentStates({});
-    setChatLogs({});
-    setChatToolCalls({});
-    setChatTokenStats({});
-    setAgentStates([]);
-    setToolCalls([]);
-    setTokenStats(emptyTokenStats());
-    setLogs([`${restored ? "Workspace restored" : "Workspace opened"}. Selected: ${path}`]);
-    if (chatSessions.length > 0) {
-      await handleSelectChat(chatSessions[0].id, false);
-    } else {
-      setActiveChatId(null);
-      setMessages([]);
-    }
-  };
-
-  // Load configuration on mount
-  useEffect(() => {
-    async function loadConfig() {
+  const openWorkspacePath = async (
+    path: string,
+    restored = false,
+    requestedEpoch?: number,
+  ) => {
+    const selectionEpoch = requestedEpoch ?? projectSelectionEpochRef.current + 1;
+    if (requestedEpoch === undefined) projectSelectionEpochRef.current = selectionEpoch;
+    const runSelection = async () => {
+      if (selectionEpoch !== projectSelectionEpochRef.current) return;
+      let selection;
       try {
-        const loaded: LlmConfig = await invoke("load_config");
-        setConfig(loaded);
-        if (loaded.last_workspace_path) {
-          try {
-            await openWorkspacePath(loaded.last_workspace_path, true);
-          } catch (err) {
-            console.error("Failed to reopen last workspace:", err);
-            setLogs(["Could not reopen last workspace: " + err]);
-          }
+        selection = await selectProject(path);
+      } catch (error) {
+        if (selectionEpoch !== projectSelectionEpochRef.current) return;
+        try {
+          const reconciled = redactConfigForUi(await loadConfig());
+          if (selectionEpoch === projectSelectionEpochRef.current) acceptConfigSnapshot(reconciled);
+        } catch {
+          // Preserve the original selection error; recovery is best effort.
         }
-      } catch (err) {
-        console.error("Failed to load LLM config:", err);
+        throw error;
       }
-    }
-    loadConfig();
-  }, []);
 
-  // Event listener for backend agent updates
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    
-    async function setupListener() {
-      unlisten = await listen("agent-engine-event", (event: any) => {
-        const payload = event.payload; // EngineEvent struct
-        const chatId = payload.chat_id as string;
-        const activeAgents = (payload.active_agents ?? []) as AgentState[];
-        const currentLog = payload.current_log as string;
-
-        setChatAgentStates(prev => ({
-          ...prev,
-          [chatId]: activeAgents,
-        }));
-        setChatLogs(prev => ({
-          ...prev,
-          [chatId]: [...(prev[chatId] ?? []), currentLog],
-        }));
-
-        if (chatId === activeChatIdRef.current) {
-          setAgentStates(activeAgents);
-          setLogs(prev => [...prev, currentLog]);
-        }
-
-        if (payload.pending_tool_approval) {
-          setPendingToolApproval(payload.pending_tool_approval as PendingToolApproval);
-          setRememberToolDecision(false);
-          setRememberToolScope("exact");
-        }
-
-        if (payload.token_metrics) {
-          const metrics = payload.token_metrics as TokenMetrics;
-          setChatTokenStats(prev => ({
-            ...prev,
-            [chatId]: addTokenMetrics(prev[chatId] ?? emptyTokenStats(), metrics),
-          }));
-
-          if (chatId === activeChatIdRef.current) {
-            setTokenStats(prev => addTokenMetrics(prev, metrics));
+      // The host has committed this selection. Fence the old project before applying the
+      // snapshot so a stale config revision can never leave the renderer on A while the host is B.
+      clearProjectScopedState();
+      commitProjectSelection(selection.project_generation);
+      projectGenerationRef.current = selection.project_generation;
+      const chatSessions = selection.chats;
+      const selectedConfig = redactConfigForUi(selection.config);
+      if (
+        selectedConfig.config_revision === selection.config_revision
+        && selectedConfig.config_revision >= configRevisionRef.current
+      ) {
+        acceptConfigSnapshot(selectedConfig);
+      } else {
+        try {
+          const reconciled = redactConfigForUi(await loadConfig());
+          if (isProjectGenerationActive(selection.project_generation)) acceptConfigSnapshot(reconciled);
+        } catch (error) {
+          if (isProjectGenerationActive(selection.project_generation)) {
+            setLogs([t("app.failedLoadConfig", { error: errorMessage(error) })]);
           }
         }
-      });
-    }
-
-    setupListener();
-
-    return () => {
-      if (unlisten) {
-        unlisten();
+      }
+      if (!isProjectGenerationActive(selection.project_generation)) return;
+      workspacePathRef.current = selection.path;
+      setWorkspacePath(selection.path);
+      setChats(chatSessions);
+      setLogs([restored ? t("app.workspaceRestored", { path: selection.path }) : t("app.workspaceOpened", { path: selection.path })]);
+      if (chatSessions.length > 0) {
+        await handleSelectChat(chatSessions[0].id, false, selection.project_generation);
+      } else {
+        setActiveChatId(null);
+        activeChatIdRef.current = null;
+        setMessages([]);
       }
     };
-  }, []);
 
-  // Select project directory/workspace
+    // The host rejects overlapping switches while the first target is being prepared. Queue
+    // local requests and re-check the intent before dispatch; every successful host response
+    // still commits its canonical selection before the newer queued intent continues.
+    const queued = projectSelectionQueueRef.current.then(runSelection, runSelection);
+    projectSelectionQueueRef.current = queued.catch(() => undefined);
+    return queued;
+  };
+
+  useEffect(() => {
+    if (isI18nLoading) return;
+    let disposed = false;
+    const bootstrapEpoch = projectSelectionEpochRef.current;
+    const configPromise = bootstrapConfigPromiseRef.current ?? (bootstrapConfigPromiseRef.current = loadConfig()
+      .then(loaded => redactConfigForUi(loaded)));
+    void configPromise.then(async loaded => {
+      if (
+        disposed
+        || projectSelectionEpochRef.current !== bootstrapEpoch
+        || explicitWorkspaceRequestEpochRef.current !== null
+        || bootstrapResultEpochRef.current === bootstrapEpoch
+      ) return;
+      bootstrapResultEpochRef.current = bootstrapEpoch;
+      acceptConfigSnapshot(loaded);
+      if (!loaded.last_workspace_path) return;
+      const autoEpoch = projectSelectionEpochRef.current + 1;
+      projectSelectionEpochRef.current = autoEpoch;
+      try {
+        await openWorkspacePath(loaded.last_workspace_path, true, autoEpoch);
+      } catch (error) {
+        if (!disposed && projectSelectionEpochRef.current === autoEpoch) {
+          setLogs([t("app.failedReopenWorkspace", { error: errorMessage(error) })]);
+        }
+      }
+    }).catch(error => {
+      if (!disposed && projectSelectionEpochRef.current === bootstrapEpoch) {
+        setLogs([t("app.failedLoadConfig", { error: errorMessage(error) })]);
+      }
+    });
+    return () => { disposed = true; };
+  }, [isI18nLoading]);
+
+  useEffect(() => {
+    if (isI18nLoading) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const setup = async () => {
+      try {
+        const cleanup = await listenAgentEngineEvent((payload: EngineEvent) => {
+          const chatId = payload.chat_id;
+          if (!isProjectGenerationActive(payload.project_generation)) return;
+          const processing = processingRunsRef.current[chatId];
+          if (!processing || !sameRunIdentity(processing, {
+            project_generation: payload.project_generation,
+            chat_id: chatId,
+            run_id: payload.run_id,
+          })) return;
+          setChatAgentStates(previous => ({ ...previous, [chatId]: payload.active_agents }));
+          setChatLogs(previous => ({ ...previous, [chatId]: [...(previous[chatId] ?? []), payload.current_log] }));
+          if (chatId === activeChatIdRef.current) {
+            setAgentStates(payload.active_agents);
+            setLogs(previous => [...previous, payload.current_log]);
+          }
+          const approval = payload.pending_tool_approval;
+          if (approval) {
+            setPendingToolApprovals(previous => ({ ...previous, [approval.approval_id]: approval }));
+            setActiveApprovalId(previous => previous ?? approval.approval_id);
+          }
+          if (payload.token_metrics) {
+            const metrics = payload.token_metrics;
+            setChatTokenStats(previous => ({
+              ...previous,
+              [chatId]: addTokenMetrics(previous[chatId] ?? emptyTokenStats(), metrics),
+            }));
+            if (chatId === activeChatIdRef.current) setTokenStats(previous => addTokenMetrics(previous, metrics));
+          }
+        });
+        if (disposed) cleanup();
+        else unlisten = cleanup;
+      } catch (error) {
+        if (!disposed) setLogs(previous => [...previous, t("app.failedListenEvents", { error: errorMessage(error) })]);
+      }
+    };
+    void setup();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isI18nLoading]);
+
   const handleSelectWorkspace = async () => {
-    const dialogOptions: Parameters<typeof open>[0] = {
+    const requestEpoch = projectSelectionEpochRef.current + 1;
+    projectSelectionEpochRef.current = requestEpoch;
+    explicitWorkspaceRequestEpochRef.current = requestEpoch;
+    const selected = await open({
       directory: true,
       multiple: false,
-      title: "Select CodeMyCode workspace",
-    };
-    if (workspacePath) {
-      dialogOptions.defaultPath = workspacePath;
-    }
-    const selected = await open(dialogOptions);
+      title: t("app.workspaceSelectTitle"),
+      ...(workspacePath ? { defaultPath: workspacePath } : {}),
+    });
     const path = Array.isArray(selected) ? selected[0] : selected;
     if (!path) return;
-
     try {
-      await openWorkspacePath(path);
-    } catch (err) {
-      alert("Error: " + err);
+      await openWorkspacePath(path, false, requestEpoch);
+    } catch (error) {
+      if (projectSelectionEpochRef.current === requestEpoch) {
+        window.alert(t("app.failedOpenWorkspace", { error: errorMessage(error) }));
+      }
     }
   };
 
-  // Create new chat in the active project.
   const handleNewChat = async () => {
     if (!workspacePath) {
       await handleSelectWorkspace();
       return;
     }
-
-    const id = "chat_" + Date.now();
-    const title = "Chat " + (chats.length + 1);
+    const projectGeneration = currentProjectGeneration();
+    if (projectGeneration === null) return;
+    const selectionEpoch = chatSelectionEpochRef.current;
+    const id = `chat_${Date.now()}`;
     try {
-      await invoke("create_chat", { id, title });
-      const updated: ChatSession[] = await invoke("get_chats");
+      await createChat(id, t("app.newChatTitle", { count: chats.length + 1 }), projectGeneration);
+      if (!isProjectGenerationActive(projectGeneration)) return;
+      const updated = await getChats();
+      if (!isProjectGenerationActive(projectGeneration)) return;
       setChats(updated);
-      await handleSelectChat(id);
-    } catch (err) {
-      alert("Failed to create chat: " + err);
+      if (chatSelectionEpochRef.current !== selectionEpoch) return;
+      await handleSelectChat(id, true, projectGeneration);
+    } catch (error) {
+      if (isProjectGenerationActive(projectGeneration)) {
+        window.alert(t("app.failedCreateChat", { error: errorMessage(error) }));
+      }
     }
   };
 
   const handleRenameChat = async (id: string, currentTitle: string) => {
-    const nextTitle = window.prompt("Rename chat:", currentTitle);
-    const title = nextTitle?.trim();
-    if (!title || title === currentTitle) return;
-
+    const nextTitle = window.prompt(t("sidebar.renameChat"), currentTitle)?.trim();
+    if (!nextTitle || nextTitle === currentTitle) return;
+    const projectGeneration = currentProjectGeneration();
+    if (projectGeneration === null) return;
     try {
-      await invoke("rename_chat", { id, title });
-      const updated: ChatSession[] = await invoke("get_chats");
+      await renameChat(id, nextTitle, projectGeneration);
+      if (!isProjectGenerationActive(projectGeneration)) return;
+      const updated = await getChats();
+      if (!isProjectGenerationActive(projectGeneration)) return;
       setChats(updated);
-    } catch (err) {
-      alert("Failed to rename chat: " + err);
+    } catch (error) {
+      if (isProjectGenerationActive(projectGeneration)) {
+        window.alert(t("app.failedRenameChat", { error: errorMessage(error) }));
+      }
     }
   };
 
-  // Delete session
   const handleDeleteChat = async (id: string) => {
-    if (!window.confirm("Are you sure you want to delete this session?")) return;
+    if (!window.confirm(t("confirm.deleteChat"))) return;
+    const projectGeneration = currentProjectGeneration();
+    if (projectGeneration === null) return;
+    const selectionEpoch = chatSelectionEpochRef.current;
     try {
-      await invoke("delete_chat", { id });
-      const updated: ChatSession[] = await invoke("get_chats");
+      await deleteChat(id, projectGeneration);
+      if (!isProjectGenerationActive(projectGeneration)) return;
+      const updated = await getChats();
+      if (!isProjectGenerationActive(projectGeneration)) return;
       setChats(updated);
-      setProcessingChatIds(prev => prev.filter(chatId => chatId !== id));
-      setChatAgentStates(prev => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setChatLogs(prev => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setChatToolCalls(prev => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setChatTokenStats(prev => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      if (activeChatId === id) {
-        if (updated.length > 0) {
-          await handleSelectChat(updated[0].id);
-        } else {
+      const processing = processingRunsRef.current[id];
+      if (processing) removeProcessingRun(processing);
+      setChatAgentStates(previous => { const next = { ...previous }; delete next[id]; return next; });
+      setChatLogs(previous => { const next = { ...previous }; delete next[id]; return next; });
+      setChatToolCalls(previous => { const next = { ...previous }; delete next[id]; return next; });
+      setChatTokenStats(previous => { const next = { ...previous }; delete next[id]; return next; });
+      setPendingToolApprovals(previous => Object.fromEntries(Object.entries(previous).filter(([, approval]) =>
+        approval.chat_id !== id || approval.project_generation !== projectGeneration)));
+      if (activeChatIdRef.current === id && chatSelectionEpochRef.current === selectionEpoch) {
+        if (updated.length > 0) await handleSelectChat(updated[0].id, true, projectGeneration);
+        else {
+          activeChatIdRef.current = null;
+          runtimeSettingsRef.current = null;
           setActiveChatId(null);
+          setRuntimeSettings(null);
           setActiveBranchId(null);
           setActiveTurnId(null);
           setMessages([]);
@@ -457,382 +810,926 @@ function App() {
           setAgentStates([]);
           setToolCalls([]);
           setTokenStats(emptyTokenStats());
-          setLogs(["All chats deleted. Create a new chat to continue."]);
+          setLogs([t("app.allChatsDeleted")]);
         }
       }
-    } catch (err) {
-      alert("Failed to delete chat: " + err);
+    } catch (error) {
+      if (isProjectGenerationActive(projectGeneration)) {
+        window.alert(t("app.failedDeleteChat", { error: errorMessage(error) }));
+      }
     }
   };
 
-  // Select session
-  const handleSelectChat = async (id: string, useCachedProgress = true) => {
+  const handleSelectChat = async (
+    id: string,
+    useCachedProgress = true,
+    expectedProjectGeneration?: number,
+  ) => {
+    const projectGeneration = expectedProjectGeneration ?? currentProjectGeneration();
+    if (projectGeneration === null) return;
+    const intent: ChatIntent = {
+      projectGeneration,
+      epoch: chatSelectionEpochRef.current + 1,
+      chatId: id,
+    };
+    chatSelectionEpochRef.current = intent.epoch;
+    chatIntentRef.current = intent;
+    activeChatIdRef.current = null;
+    runtimeSettingsRef.current = null;
+    setActiveChatId(null);
+    setActiveBranchId(null);
+    setActiveTurnId(null);
+    setMessages([]);
+    setBranches([]);
+    setTurns([]);
+    setRuntimeSettings(null);
+    setAgentStates([]);
+    setLogs([]);
+    setToolCalls([]);
+    setTokenStats(emptyTokenStats());
+    resetChatScopedStateForIntent();
     try {
-      const state: ChatState = await invoke("get_chat_state", { chatId: id });
-      applyChatState(state);
-
-      // Hydrate counters from DB
-      const activations: any[] = await invoke("get_agent_activations", { chatId: id });
-      const persistedToolCalls: ToolCallRecord[] = await invoke("get_tool_calls", { chatId: id });
-      
-      // Calculate counts and statuses
+      const [state, activations, persistedToolCalls] = await Promise.all([
+        getChatState(id),
+        getAgentActivations(id),
+        getToolCalls(id),
+      ]);
+      if (!isCurrentChatIntent(intent)) return;
       const counts: Record<string, {
         count: number;
         status: string;
-        display_name: string;
-        activated_by?: string | null;
+        activatedBy?: string;
         depth: number;
-        activation_order: number;
+        activationOrder: number;
       }> = {};
-      
-      // Map initial state list
-      activations.forEach(act => {
-        const agentId = act.agent_id;
-        if (!counts[agentId]) {
+      activations.forEach((activation: AgentActivation, index) => {
+        const agentId = activation.agent_id;
+        const existing = counts[agentId];
+        if (!existing) {
           counts[agentId] = {
             count: 0,
             status: "done",
-            display_name: agentId.replace("-", " ").toUpperCase(),
-            activated_by: null,
             depth: 0,
-            activation_order: 0,
+            activationOrder: index + 1,
           };
         }
-        counts[agentId].count += 1;
-        counts[agentId].status = act.status === "running" ? "blocked" : act.status;
-        counts[agentId].activation_order = counts[agentId].activation_order || Object.keys(counts).length;
-        if (act.activated_by && act.activated_by !== "user") {
-          counts[agentId].activated_by = act.activated_by;
-          counts[agentId].depth = (counts[act.activated_by]?.depth ?? 0) + 1;
+        const item = counts[agentId];
+        item.count += 1;
+        item.status = activation.status === "running" ? "blocked" : activation.status;
+        if (activation.activated_by && activation.activated_by !== "user") {
+          item.activatedBy = activation.activated_by;
+          item.depth = (counts[activation.activated_by]?.depth ?? 0) + 1;
         }
       });
-
-      const restoredStates = Object.entries(counts).map(([agentId, data]) => ({
+      const restoredStates: AgentState[] = Object.entries(counts).map(([agentId, data]) => ({
         agent_id: agentId,
-        display_name: data.display_name,
+        display_name: displayAgentId(agentId),
         status: data.status,
         activation_count: data.count,
-        last_action: "Loaded from history",
-        activated_by: data.activated_by,
+        last_action: t("agentTracker.loadedHistory"),
+        activated_by: data.activatedBy ?? null,
         depth: data.depth,
-        activation_order: data.activation_order,
+        activation_order: data.activationOrder,
       }));
-
-      const cachedAgentStates = useCachedProgress ? chatAgentStates[id] ?? restoredStates : restoredStates;
-      const cachedTokenStats = useCachedProgress ? chatTokenStats[id] ?? emptyTokenStats() : emptyTokenStats();
-      const cachedLogs = useCachedProgress ? chatLogs[id] ?? ["Chat loaded: " + id] : ["Chat loaded: " + id];
-      const cachedToolCalls = useCachedProgress ? chatToolCalls[id] ?? persistedToolCalls : persistedToolCalls;
-
-      setAgentStates(cachedAgentStates);
-      setTokenStats(cachedTokenStats);
+      const cachedAgents = useCachedProgress ? chatAgentStates[id] ?? restoredStates : restoredStates;
+      const cachedTokens = useCachedProgress ? chatTokenStats[id] ?? emptyTokenStats() : emptyTokenStats();
+      const cachedLogs = useCachedProgress ? chatLogs[id] ?? [t("app.chatLoaded", { id })] : [t("app.chatLoaded", { id })];
+      const cachedTools = useCachedProgress ? chatToolCalls[id] ?? persistedToolCalls : persistedToolCalls;
+      if (!isCurrentChatIntent(intent)) return;
+      if (!applyChatState(state, projectGeneration)) return;
+      setAgentStates(cachedAgents);
+      setTokenStats(cachedTokens);
       setLogs(cachedLogs);
-      setToolCalls(cachedToolCalls);
-
-      if (!useCachedProgress || !chatAgentStates[id]) {
-        setChatAgentStates(prev => ({ ...prev, [id]: restoredStates }));
+      setToolCalls(cachedTools);
+      setChatAgentStates(previous => ({ ...previous, [id]: cachedAgents }));
+      setChatTokenStats(previous => ({ ...previous, [id]: cachedTokens }));
+      setChatLogs(previous => ({ ...previous, [id]: cachedLogs }));
+      setChatToolCalls(previous => ({ ...previous, [id]: cachedTools }));
+    } catch (error) {
+      if (isCurrentChatIntent(intent)) {
+        window.alert(t("app.failedSelectChat", { error: errorMessage(error) }));
       }
-      if (!useCachedProgress || !chatTokenStats[id]) {
-        setChatTokenStats(prev => ({ ...prev, [id]: emptyTokenStats() }));
-      }
-      if (!useCachedProgress || !chatLogs[id]) {
-        setChatLogs(prev => ({ ...prev, [id]: cachedLogs }));
-      }
-      if (!useCachedProgress || !chatToolCalls[id]) {
-        setChatToolCalls(prev => ({ ...prev, [id]: cachedToolCalls }));
-      }
-    } catch (err) {
-      alert("Failed to select chat: " + err);
     }
   };
 
-  // Send message
-  const handleSendMessage = async (text: string) => {
-    if (!activeChatId || processingChatIds.includes(activeChatId)) return;
+  const setChatSettingsBusy = (chatId: string, projectGeneration: number, busy: boolean) => {
+    if (!isProjectGenerationActive(projectGeneration)) return;
+    setSettingsBusyByChat(previous => ({ ...previous, [chatId]: busy }));
+  };
 
-    const chatId = activeChatId;
-    addProcessingChat(chatId);
-    appendChatLog(chatId, "User: " + text);
+  const setChatSettingsError = (chatId: string, projectGeneration: number, error: string | null) => {
+    if (!isProjectGenerationActive(projectGeneration)) return;
+    setSettingsErrorsByChat(previous => ({ ...previous, [chatId]: error }));
+  };
 
+  const createSettingsOperation = (
+    projectGeneration: number,
+    chatId: string,
+    version: number,
+    settings: ChatRuntimeSettings,
+  ): SettingsOperation => {
+    let resolve: () => void = () => undefined;
+    let reject: (error: unknown) => void = () => undefined;
+    const promise = new Promise<void>((resolvePromise, rejectPromise) => {
+      resolve = resolvePromise;
+      reject = rejectPromise;
+    });
+    return { projectGeneration, chatId, version, settings, promise, resolve, reject };
+  };
+
+  const drainSettingsQueue = async (projectGeneration: number, chatId: string): Promise<void> => {
+    const key = settingsQueueKey(projectGeneration, chatId);
+    const queue = settingsQueuesRef.current.get(key);
+    if (!queue || queue.running) return;
+    queue.running = true;
+    const isQueueActive = (): boolean =>
+      settingsQueuesRef.current.get(key) === queue
+      && isProjectGenerationActive(projectGeneration);
+    setChatSettingsBusy(chatId, projectGeneration, true);
     try {
-      const state: ChatState = await invoke("send_user_message", {
-        chatId,
-        workspacePath,
-        userInput: text,
-        config,
-        cavemanMode,
-        historyMode,
-      });
-      if (activeChatIdRef.current === chatId) {
-        applyChatState(state);
-      }
-      const updatedToolCalls: ToolCallRecord[] = await invoke("get_tool_calls", { chatId });
-      setChatToolCalls(prev => ({ ...prev, [chatId]: updatedToolCalls }));
-      if (activeChatIdRef.current === chatId) {
-        setToolCalls(updatedToolCalls);
-      }
-      appendChatLog(chatId, "CEO: Task completed.");
-    } catch (err) {
-      appendChatLog(chatId, "Execution Error: " + err);
-      try {
-        const state: ChatState = await invoke("get_chat_state", { chatId });
-        if (activeChatIdRef.current === chatId) {
-          applyChatState(state);
+      while (queue.operations.length > 0) {
+        if (!isQueueActive()) {
+          const stale = new Error("The chat settings queue belongs to an inactive project.");
+          queue.operations.splice(0).forEach(operation => operation.reject(stale));
+          return;
         }
-        const updatedToolCalls: ToolCallRecord[] = await invoke("get_tool_calls", { chatId });
-        setChatToolCalls(prev => ({ ...prev, [chatId]: updatedToolCalls }));
-        if (activeChatIdRef.current === chatId) {
-          setToolCalls(updatedToolCalls);
+        const operation = queue.operations[0];
+        try {
+          const expectedRevision = queue.persisted.revision;
+          const saved = await updateChatRuntimeSettings({
+            chatId,
+            settings: { ...operation.settings, revision: expectedRevision },
+            expectedRevision,
+            expectedProjectGeneration: projectGeneration,
+          });
+          if (!isQueueActive()) {
+            operation.reject(new Error("The chat settings response belongs to an inactive project."));
+            return;
+          }
+          queue.persisted = saved;
+          queue.operations.shift();
+          if (queue.operations.length === 0 && operation.version === queue.nextVersion) {
+            queue.optimistic = saved;
+            applyRuntimeSettings(saved, projectGeneration);
+            setChatSettingsError(chatId, projectGeneration, null);
+          }
+          operation.resolve();
+        } catch (error) {
+          if (!isQueueActive()) {
+            const stale = new Error("The chat settings operation belongs to an inactive project.");
+            queue.operations.splice(0).forEach(operation => operation.reject(stale));
+            return;
+          }
+          let errorText = isRevisionConflict(error)
+            ? t("app.settingsConflict")
+            : t("app.settingsUpdateFailed", { error: errorMessage(error) });
+          if (isRevisionConflict(error)) {
+            try {
+              queue.persisted = await getChatRuntimeSettings(chatId);
+              if (!isQueueActive()) {
+                const stale = new Error("The settings reconciliation belongs to an inactive project.");
+                queue.operations.splice(0).forEach(operation => operation.reject(stale));
+                return;
+              }
+            } catch (reconcileError) {
+              if (!isQueueActive()) {
+                const stale = new Error("The settings reconciliation belongs to an inactive project.");
+                queue.operations.splice(0).forEach(operation => operation.reject(stale));
+                return;
+              }
+              errorText = t("app.settingsReconcileFailed", { error: errorMessage(reconcileError) });
+            }
+          }
+          queue.failed = true;
+          setChatSettingsError(chatId, projectGeneration, errorText);
+          const rejectedOperations = queue.operations.splice(0);
+          rejectedOperations.forEach(pending => pending.reject(error));
+          break;
         }
-      } catch {
-        // Keep the visible state unchanged if reloading the failed turn also fails.
       }
     } finally {
-      removeProcessingChat(chatId);
+      queue.running = false;
+      if (isQueueActive()) setChatSettingsBusy(chatId, projectGeneration, false);
     }
+  };
+
+  const enqueueSettingsSnapshot = (chatId: string, settings: ChatRuntimeSettings): Promise<void> => {
+    const projectGeneration = currentProjectGeneration();
+    if (projectGeneration === null) return Promise.reject(new Error("No project is active."));
+    const key = settingsQueueKey(projectGeneration, chatId);
+    const knownEntry = chatRuntimeSettingsRef.current.get(chatId);
+    const knownSettings = (knownEntry?.projectGeneration === projectGeneration ? knownEntry.settings : null)
+      ?? (activeChatIdRef.current === chatId ? runtimeSettingsRef.current : null)
+      ?? createDefaultChatRuntimeSettings(chatId);
+    const queue = settingsQueuesRef.current.get(key) ?? {
+      projectGeneration,
+      chatId,
+      persisted: knownSettings,
+      optimistic: knownSettings,
+      operations: [],
+      nextVersion: 0,
+      running: false,
+      failed: false,
+    } satisfies ChatSettingsQueue;
+    settingsQueuesRef.current.set(key, queue);
+    queue.optimistic = settings;
+    queue.failed = false;
+    queue.nextVersion += 1;
+    const operation = createSettingsOperation(projectGeneration, chatId, queue.nextVersion, settings);
+    queue.operations.push(operation);
+    setChatSettingsError(chatId, projectGeneration, null);
+    setChatSettingsBusy(chatId, projectGeneration, true);
+    void drainSettingsQueue(projectGeneration, chatId);
+    return operation.promise;
+  };
+
+  const flushChatSettings = async (chatId: string, projectGeneration: number): Promise<void> => {
+    const key = settingsQueueKey(projectGeneration, chatId);
+    for (;;) {
+      if (!isProjectGenerationActive(projectGeneration)) {
+        throw new Error("The chat settings belong to an inactive project.");
+      }
+      const queue = settingsQueuesRef.current.get(key);
+      if (!queue) return;
+      if (queue.failed) throw new Error("chat settings need reconciliation");
+      const latest = queue.operations[queue.operations.length - 1];
+      if (latest) {
+        await latest.promise;
+        if (!isProjectGenerationActive(projectGeneration)) {
+          throw new Error("The chat settings belong to an inactive project.");
+        }
+        continue;
+      }
+      if (!queue.running) return;
+      await Promise.resolve();
+    }
+  };
+
+  const handleRetryChatSettings = async (): Promise<void> => {
+    const chatId = activeChatIdRef.current;
+    const projectGeneration = currentProjectGeneration();
+    if (!chatId || projectGeneration === null) return;
+    const queue = settingsQueuesRef.current.get(settingsQueueKey(projectGeneration, chatId));
+    if (!queue || !queue.failed) return;
+    try {
+      await enqueueSettingsSnapshot(chatId, queue.optimistic);
+    } catch {
+      // The queue owns the localized error state and keeps the draft for another retry.
+    }
+  };
+
+  const handleSendMessage = async (text: string): Promise<boolean> => {
+    const chatId = activeChatIdRef.current;
+    const projectGeneration = currentProjectGeneration();
+    if (!chatId || projectGeneration === null || processingRunsRef.current[chatId]) return false;
+    const runId = globalThis.crypto.randomUUID();
+    const identity: RunIdentity = {
+      project_generation: projectGeneration,
+      chat_id: chatId,
+      run_id: runId,
+    };
+    const sentWorkspacePath = workspacePath;
+    const sentHistoryMode = historyMode;
+    try {
+      await flushChatSettings(chatId, projectGeneration);
+    } catch {
+      if (isProjectGenerationActive(projectGeneration)) {
+        setChatSettingsError(chatId, projectGeneration, t("app.settingsSendBlocked"));
+        appendChatLog(chatId, t("app.settingsSendBlocked"), projectGeneration);
+      }
+      return false;
+    }
+    if (!isProjectGenerationActive(projectGeneration) || activeChatIdRef.current !== chatId) return false;
+    addProcessingRun(identity);
+    appendChatLog(chatId, `${t("app.userLabel")}: ${text}`, projectGeneration);
+    try {
+      const state = await sendUserMessage({
+        chatId,
+        workspacePath: sentWorkspacePath,
+        userInput: text,
+        historyMode: sentHistoryMode,
+        expectedProjectGeneration: projectGeneration,
+        runId,
+      });
+      if (!sameRunIdentity(processingRunsRef.current[chatId], identity)) return false;
+      if (activeChatIdRef.current === chatId) applyChatState(state, projectGeneration);
+      const updatedToolCalls = await getToolCalls(chatId);
+      if (!sameRunIdentity(processingRunsRef.current[chatId], identity)) return false;
+      setChatToolCalls(previous => ({ ...previous, [chatId]: updatedToolCalls }));
+      if (activeChatIdRef.current === chatId) setToolCalls(updatedToolCalls);
+      appendChatLog(chatId, t("app.ceoCompleted"), projectGeneration);
+    } catch (error) {
+      if (!sameRunIdentity(processingRunsRef.current[chatId], identity)) return false;
+      appendChatLog(chatId, t("app.executionError", { error: errorMessage(error) }), projectGeneration);
+      try {
+        const state = await getChatState(chatId);
+        const updatedToolCalls = await getToolCalls(chatId);
+        if (!sameRunIdentity(processingRunsRef.current[chatId], identity)) return false;
+        setChatToolCalls(previous => ({ ...previous, [chatId]: updatedToolCalls }));
+        if (activeChatIdRef.current === chatId) {
+          applyChatState(state, projectGeneration);
+          setToolCalls(updatedToolCalls);
+        }
+      } catch (reloadError) {
+        if (sameRunIdentity(processingRunsRef.current[chatId], identity)) {
+          appendChatLog(chatId, t("app.reloadError", { error: errorMessage(reloadError) }), projectGeneration);
+        }
+      }
+      return false;
+    } finally {
+      if (sameRunIdentity(processingRunsRef.current[chatId], identity)) {
+        setPendingToolApprovals(previous => Object.fromEntries(Object.entries(previous).filter(([, approval]) =>
+          !sameRunIdentity({
+            project_generation: approval.project_generation,
+            chat_id: approval.chat_id,
+            run_id: approval.run_id,
+          }, identity))));
+      }
+      removeProcessingRun(identity);
+    }
+    return true;
   };
 
   const handleStopAgents = async () => {
-    if (!activeChatId || !activeChatProcessing) return;
+    if (!activeChatId) return;
+    const identity = processingRunsRef.current[activeChatId];
+    if (!identity || !isProjectGenerationActive(identity.project_generation)) {
+      appendChatLog(activeChatId, t("app.noActiveRun"), currentProjectGeneration());
+      return;
+    }
     try {
-      const stopped: boolean = await invoke("stop_agents", { chatId: activeChatId });
-      appendChatLog(
-        activeChatId,
-        stopped ? "Stop requested. Waiting for active agents to halt..." : "No active agent run to stop.",
-      );
-    } catch (err) {
-      appendChatLog(activeChatId, "Stop failed: " + err);
+      const stopped = await stopAgents({
+        chatId: identity.chat_id,
+        expectedProjectGeneration: identity.project_generation,
+        expectedRunId: identity.run_id,
+      });
+      if (!sameRunIdentity(processingRunsRef.current[identity.chat_id], identity)) return;
+      appendChatLog(identity.chat_id, stopped ? t("app.stopRequested") : t("app.noActiveRun"), identity.project_generation);
+    } catch (error) {
+      if (sameRunIdentity(processingRunsRef.current[identity.chat_id], identity)) {
+        appendChatLog(identity.chat_id, t("app.stopFailed", { error: errorMessage(error) }), identity.project_generation);
+      }
     }
   };
 
   const handleRestoreTurn = async (turnId: number) => {
-    if (!activeChatId || activeChatProcessing) return;
-
+    const projectGeneration = currentProjectGeneration();
+    if (!activeChatId || projectGeneration === null || activeChatProcessing) return;
     const chatId = activeChatId;
-    addProcessingChat(chatId);
-    appendChatLog(chatId, "Restoring checkpoint for turn #" + turnId);
+    const identity: RunIdentity = {
+      project_generation: projectGeneration,
+      chat_id: chatId,
+      run_id: globalThis.crypto.randomUUID(),
+    };
+    addProcessingRun(identity);
+    appendChatLog(chatId, t("app.restoringCheckpoint", { turn: turnId }), projectGeneration);
     try {
-      const state: ChatState = await invoke("restore_chat_turn", { chatId, turnId });
-      if (activeChatIdRef.current === chatId) {
-        applyChatState(state);
+      const state = await restoreChatTurn(chatId, turnId, projectGeneration);
+      if (!sameRunIdentity(processingRunsRef.current[chatId], identity)) return;
+      if (activeChatIdRef.current === chatId) applyChatState(state, projectGeneration);
+      const updatedToolCalls = await getToolCalls(chatId);
+      if (!sameRunIdentity(processingRunsRef.current[chatId], identity)) return;
+      setChatToolCalls(previous => ({ ...previous, [chatId]: updatedToolCalls }));
+      if (activeChatIdRef.current === chatId) setToolCalls(updatedToolCalls);
+      appendChatLog(chatId, t("app.checkpointRestored"), projectGeneration);
+    } catch (error) {
+      if (sameRunIdentity(processingRunsRef.current[chatId], identity)) {
+        window.alert(t("app.restoreFailed", { error: errorMessage(error) }));
+        appendChatLog(chatId, t("app.restoreFailed", { error: errorMessage(error) }), projectGeneration);
       }
-      const updatedToolCalls: ToolCallRecord[] = await invoke("get_tool_calls", { chatId });
-      setChatToolCalls(prev => ({ ...prev, [chatId]: updatedToolCalls }));
-      if (activeChatIdRef.current === chatId) {
-        setToolCalls(updatedToolCalls);
-      }
-      appendChatLog(chatId, "Checkpoint restored.");
-    } catch (err) {
-      alert("Failed to restore turn: " + err);
-      appendChatLog(chatId, "Restore failed: " + err);
     } finally {
-      removeProcessingChat(chatId);
+      removeProcessingRun(identity);
     }
   };
 
   const handleOpenCheckpointFiles = async (turnId: number) => {
-    if (!activeChatId || activeChatProcessing) return;
+    const projectGeneration = currentProjectGeneration();
+    if (!activeChatId || projectGeneration === null || activeChatProcessing) return;
+    const chatId = activeChatId;
+    const selectionEpoch = chatSelectionEpochRef.current;
+    const isCurrentCheckpointIntent = (): boolean =>
+      isProjectGenerationActive(projectGeneration)
+      && activeChatIdRef.current === chatId
+      && chatSelectionEpochRef.current === selectionEpoch;
     setCheckpointBusy(true);
     setCheckpointTurnId(turnId);
     setShowCheckpointFiles(true);
     setCheckpointFilter("");
     setCheckpointRestoreTarget("before");
     try {
-      const files = await invoke<CheckpointFileChange[]>("list_turn_checkpoint_file_changes", {
-        chatId: activeChatId,
-        turnId,
-      });
+      const files = await listTurnCheckpointFileChanges(chatId, turnId);
+      if (!isCurrentCheckpointIntent()) return;
       setCheckpointFiles(files);
-    } catch (err) {
+    } catch (error) {
+      if (!isCurrentCheckpointIntent()) return;
       setCheckpointFiles([]);
-      alert("Failed to list checkpoint files: " + err);
+      window.alert(t("app.checkpointListFailed", { error: errorMessage(error) }));
     } finally {
-      setCheckpointBusy(false);
+      if (isCurrentCheckpointIntent()) setCheckpointBusy(false);
     }
   };
 
   const handleRestoreCheckpointFile = async (relativePath: string) => {
-    if (!activeChatId || !checkpointTurnId || checkpointBusy) return;
-    if (!window.confirm(`Restore ${relativePath} to the ${checkpointRestoreTarget} state of turn #${checkpointTurnId}?`)) return;
+    const projectGeneration = currentProjectGeneration();
+    if (!activeChatId || projectGeneration === null || checkpointTurnId === null || checkpointBusy) return;
+    const chatId = activeChatId;
+    const turnId = checkpointTurnId;
+    const restoreTarget = checkpointRestoreTarget;
+    const selectionEpoch = chatSelectionEpochRef.current;
+    const isCurrentCheckpointIntent = (): boolean =>
+      isProjectGenerationActive(projectGeneration)
+      && activeChatIdRef.current === chatId
+      && chatSelectionEpochRef.current === selectionEpoch;
+    if (!window.confirm(t("checkpoint.restoreConfirm", {
+      path: relativePath,
+      kind: restoreTarget,
+      turn: turnId,
+    }))) return;
     setCheckpointBusy(true);
     try {
-      await invoke("restore_checkpoint_file", {
-        chatId: activeChatId,
-        turnId: checkpointTurnId,
+      await restoreCheckpointFile({
+        chatId,
+        turnId,
         relativePath,
-        checkpointKind: checkpointRestoreTarget,
+        checkpointKind: restoreTarget,
+        expectedProjectGeneration: projectGeneration,
       });
-      appendChatLog(activeChatId, `Restored ${relativePath} to ${checkpointRestoreTarget} checkpoint #${checkpointTurnId}.`);
-    } catch (err) {
-      alert("Failed to restore checkpoint file: " + err);
+      if (!isCurrentCheckpointIntent()) return;
+      appendChatLog(chatId, t("app.checkpointFileRestored", {
+        path: relativePath,
+        kind: restoreTarget,
+        turn: turnId,
+      }), projectGeneration);
+    } catch (error) {
+      if (isCurrentCheckpointIntent()) window.alert(t("app.checkpointFileFailed", { error: errorMessage(error) }));
     } finally {
-      setCheckpointBusy(false);
+      if (isCurrentCheckpointIntent()) setCheckpointBusy(false);
     }
   };
 
   const handleForkTurn = async (turnId: number) => {
-    if (!activeChatId || activeChatProcessing) return;
-    try {
-      const state: ChatState = await invoke("fork_chat_at_turn", { chatId: activeChatId, turnId });
-      applyChatState(state);
-      setHistoryMode("replace");
-      appendChatLog(activeChatId, "Fork created from turn #" + turnId);
-    } catch (err) {
-      alert("Failed to fork turn: " + err);
-    }
-  };
-
-  const handleReusePrompt = async (turnId: number, prompt: string) => {
-    if (!activeChatId || activeChatProcessing) return;
-
+    const projectGeneration = currentProjectGeneration();
+    if (!activeChatId || projectGeneration === null || activeChatProcessing) return;
     const chatId = activeChatId;
+    const selectionEpoch = chatSelectionEpochRef.current;
     try {
-      const state: ChatState = await invoke("rewind_chat_before_turn", { chatId, turnId });
-      if (activeChatIdRef.current === chatId) {
-        applyChatState(state);
-      }
+      const state = await forkChatAtTurn(chatId, turnId, projectGeneration);
+      if (!isProjectGenerationActive(projectGeneration) || chatSelectionEpochRef.current !== selectionEpoch || activeChatIdRef.current !== chatId) return;
+      applyChatState(state, projectGeneration);
       setHistoryMode("replace");
-      setChatAgentStates(prev => ({ ...prev, [chatId]: [] }));
-      setChatTokenStats(prev => ({ ...prev, [chatId]: emptyTokenStats() }));
-      appendChatLog(chatId, "Prompt loaded for reuse from turn #" + turnId);
-      const updatedToolCalls: ToolCallRecord[] = await invoke("get_tool_calls", { chatId });
-      setChatToolCalls(prev => ({ ...prev, [chatId]: updatedToolCalls }));
-      if (activeChatIdRef.current === chatId) {
-        setAgentStates([]);
-        setTokenStats(emptyTokenStats());
-        setToolCalls(updatedToolCalls);
+      appendChatLog(chatId, t("app.forkCreated", { turn: turnId }), projectGeneration);
+    } catch (error) {
+      if (isProjectGenerationActive(projectGeneration) && chatSelectionEpochRef.current === selectionEpoch && activeChatIdRef.current === chatId) {
+        window.alert(t("app.forkFailed", { error: errorMessage(error) }));
       }
+    }
+  };
+
+  const handleReusePrompt = async (turnId: number, prompt: string): Promise<string | null> => {
+    const projectGeneration = currentProjectGeneration();
+    if (!activeChatId || projectGeneration === null || activeChatProcessing) return null;
+    const chatId = activeChatId;
+    const selectionEpoch = chatSelectionEpochRef.current;
+    const isCurrentReuse = (): boolean =>
+      isProjectGenerationActive(projectGeneration)
+      && chatSelectionEpochRef.current === selectionEpoch
+      && activeChatIdRef.current === chatId;
+    try {
+      const state = await rewindChatBeforeTurn(chatId, turnId, projectGeneration);
+      if (!isCurrentReuse()) return null;
+      applyChatState(state, projectGeneration);
+      setHistoryMode("replace");
+      setChatAgentStates(previous => ({ ...previous, [chatId]: [] }));
+      setChatTokenStats(previous => ({ ...previous, [chatId]: emptyTokenStats() }));
+      setAgentStates([]);
+      setTokenStats(emptyTokenStats());
+      appendChatLog(chatId, t("app.promptReused", { turn: turnId }), projectGeneration);
+      const updatedToolCalls = await getToolCalls(chatId);
+      if (!isCurrentReuse()) return null;
+      setChatToolCalls(previous => ({ ...previous, [chatId]: updatedToolCalls }));
+      if (activeChatIdRef.current === chatId) setToolCalls(updatedToolCalls);
       return prompt;
-    } catch (err) {
-      alert("Failed to reuse prompt: " + err);
+    } catch (error) {
+      if (isCurrentReuse()) window.alert(t("app.promptReuseFailed", { error: errorMessage(error) }));
       return null;
     }
   };
 
-  // Save config settings
-  const handleSaveConfig = async (newConfig: LlmConfig) => {
+  const handleSaveConfig = async (nextConfig: LlmConfig): Promise<LlmConfig> => {
+    const dispatchedGeneration = currentProjectGeneration();
+    const isCurrentConfigOperation = (): boolean => sameProjectContext(dispatchedGeneration);
+    const isCurrentProjectOperation = (): boolean => activeProjectForEffects(dispatchedGeneration);
+    const previousConfig = cloneLlmConfig(canonicalConfigRef.current);
+    const credentialMutationIds = new Set<string>();
+    nextConfig.runtime.connections.forEach(connection => {
+      const previous = previousConfig.runtime.connections.find(candidate => candidate.id === connection.id);
+      const previousRedactedCredential = previous?.api_key ? CODEMYCODE_SECRET_PLACEHOLDER : "";
+      if (connection.api_key !== previousRedactedCredential) credentialMutationIds.add(connection.id);
+    });
     try {
-      const savedConfig = await invoke<LlmConfig>("save_config", { config: newConfig });
-      setConfig(savedConfig);
-      setLogs(prev => [...prev, "Configuration updated successfully."]);
-    } catch (err) {
-      alert("Failed to save config: " + err);
+      const saved = await reconcileGlobalConfig(redactConfigForUi(await saveConfig(cloneLlmConfig(nextConfig))));
+      invalidateDiscoveryConnections(credentialMutationIds);
+      if (!isCurrentProjectOperation()) return saved;
+      setLogs(previous => [...previous, translateMessage(saved.ui_language, "app.configurationUpdated")]);
+      const previousConnections = new Map(previousConfig.runtime.connections.map(connection => [connection.id, discoveryConnectionFingerprint(connection)]));
+      const discoveryIds = saved.runtime.connections
+        .filter(connection => connection.enabled && connection.discovery_mode !== "manual")
+        .filter(connection => credentialMutationIds.has(connection.id) || previousConnections.get(connection.id) !== discoveryConnectionFingerprint(connection))
+        .map(connection => connection.id);
+      const savedConnectionIds = new Set(saved.runtime.connections.map(connection => connection.id));
+      setCatalogStale(previous => {
+        const next = Object.fromEntries(Object.entries(previous).filter(([id]) => savedConnectionIds.has(id)));
+        discoveryIds.forEach(id => { next[id] = true; });
+        return next;
+      });
+      setCatalogErrors(previous => {
+        const next = { ...previous };
+        discoveryIds.forEach(id => { next[id] = null; });
+        return next;
+      });
+      discoveryIds.forEach(id => { void handleDiscoverModels(id, dispatchedGeneration); });
+      return saved;
+    } catch (error) {
+      const reconciled = await reconcileGlobalConfig();
+      invalidateDiscoveryConnections(credentialMutationIds);
+      if (!isCurrentConfigOperation() || isProjectSwitchError(error)) return reconciled;
+      window.alert(t("app.failedSaveConfig", { error: errorMessage(error) }));
+      throw error;
     }
   };
 
-  const handleStartCodexLogin = async () => {
+  const beginOAuthOperation = (): number | null => {
+    if (oauthBusyOperationRef.current !== null) return null;
+    const operationId = ++oauthOperationIdRef.current;
+    oauthBusyOperationRef.current = operationId;
     setIsCodexLoginBusy(true);
-    setLogs(prev => [...prev, "Opening ChatGPT login for Codex OAuth..."]);
+    return operationId;
+  };
+
+  const finishOAuthOperation = (operationId: number): void => {
+    if (oauthBusyOperationRef.current !== operationId) return;
+    oauthBusyOperationRef.current = null;
+    setIsCodexLoginBusy(false);
+  };
+
+  const handleStartCodexLogin = async (): Promise<LlmConfig | null> => {
+    const dispatchedGeneration = currentProjectGeneration();
+    const operationId = beginOAuthOperation();
+    if (operationId === null) return null;
+    const isCurrentProjectOperation = (): boolean => activeProjectForEffects(dispatchedGeneration);
+    const isCurrentContext = (): boolean => sameProjectContext(dispatchedGeneration);
+    const isLatestOperation = (): boolean => oauthBusyOperationRef.current === operationId;
+    if (isCurrentProjectOperation()) setLogs(previous => [...previous, t("app.codexLoginOpening")]);
     try {
-      const updated: LlmConfig = await invoke("start_codex_oauth_login");
-      setConfig(updated);
-      setLogs(prev => [...prev, "ChatGPT Codex OAuth connected."]);
+      const updated = await reconcileGlobalConfig(await startCodexOAuthLogin());
+      invalidateDiscoveryConnections(canonicalConfigRef.current.runtime.connections
+        .filter(connection => connection.provider === "CodexOAuth")
+        .map(connection => connection.id));
+      if (isLatestOperation() && isCurrentProjectOperation()) setLogs(previous => [...previous, t("app.codexConnected")]);
       return updated;
-    } catch (err) {
-      setLogs(prev => [...prev, "ChatGPT Codex OAuth failed: " + err]);
-      alert("ChatGPT Codex OAuth failed: " + err);
-      return null;
+    } catch (error) {
+      const reconciled = await reconcileGlobalConfig();
+      invalidateDiscoveryConnections(canonicalConfigRef.current.runtime.connections
+        .filter(connection => connection.provider === "CodexOAuth")
+        .map(connection => connection.id));
+      if (isLatestOperation() && isCurrentContext()) {
+        if (isCurrentProjectOperation()) setLogs(previous => [...previous, t("app.codexLoginFailed", { error: errorMessage(error) })]);
+        window.alert(t("app.codexLoginFailed", { error: errorMessage(error) }));
+      }
+      return isCurrentContext() ? null : reconciled;
     } finally {
-      setIsCodexLoginBusy(false);
+      finishOAuthOperation(operationId);
     }
   };
 
-  const handleLogoutCodex = async () => {
+  const handleLogoutCodex = async (): Promise<LlmConfig | null> => {
+    const dispatchedGeneration = currentProjectGeneration();
+    const operationId = beginOAuthOperation();
+    if (operationId === null) return null;
+    const isCurrentProjectOperation = (): boolean => activeProjectForEffects(dispatchedGeneration);
+    const isCurrentContext = (): boolean => sameProjectContext(dispatchedGeneration);
+    const isLatestOperation = (): boolean => oauthBusyOperationRef.current === operationId;
     try {
-      const updated: LlmConfig = await invoke("logout_codex");
-      setConfig(updated);
-      setLogs(prev => [...prev, "ChatGPT Codex OAuth disconnected."]);
+      const updated = await reconcileGlobalConfig(await logoutCodex());
+      invalidateDiscoveryConnections(canonicalConfigRef.current.runtime.connections
+        .filter(connection => connection.provider === "CodexOAuth")
+        .map(connection => connection.id));
+      if (isLatestOperation() && isCurrentProjectOperation()) setLogs(previous => [...previous, t("app.codexDisconnected")]);
       return updated;
-    } catch (err) {
-      alert("Failed to disconnect ChatGPT Codex: " + err);
-      return null;
+    } catch (error) {
+      const reconciled = await reconcileGlobalConfig();
+      invalidateDiscoveryConnections(canonicalConfigRef.current.runtime.connections
+        .filter(connection => connection.provider === "CodexOAuth")
+        .map(connection => connection.id));
+      if (isLatestOperation() && isCurrentContext()) window.alert(t("app.codexDisconnectFailed", { error: errorMessage(error) }));
+      return isCurrentContext() ? null : reconciled;
+    } finally {
+      finishOAuthOperation(operationId);
     }
   };
 
-  const loadKnowledge = async () => {
-    if (!workspacePath) return;
+  const handleDiscoverModels = async (
+    connectionId: string,
+    requestedGeneration = currentProjectGeneration(),
+  ): Promise<void> => {
+    if (requestedGeneration === null) return;
+    const key = discoveryKey(requestedGeneration, connectionId);
+    const configSnapshot = canonicalConfigRef.current;
+    const connection = configSnapshot.runtime.connections.find(candidate => candidate.id === connectionId);
+    if (!connection) {
+      discoveryLatestRef.current.delete(key);
+      return;
+    }
+
+    const identity: DiscoveryIdentity = {
+      projectGeneration: requestedGeneration,
+      configRevision: configSnapshot.config_revision,
+      connectionId,
+      fingerprint: discoveryConnectionFingerprint(connection),
+    };
+    const existingRequest = discoveryInFlightRef.current.get(key);
+    if (
+      existingRequest
+      && sameDiscoveryIdentity(existingRequest.identity, identity)
+      && sameDiscoveryIdentity(discoveryLatestRef.current.get(key), identity)
+    ) {
+      await existingRequest.promise;
+      return;
+    }
+    discoveryLatestRef.current.set(key, identity);
+    const isCurrentDiscovery = (): boolean => {
+      if (!isProjectGenerationActive(requestedGeneration)) return false;
+      if (!sameDiscoveryIdentity(discoveryLatestRef.current.get(key), identity)) return false;
+      const currentConnection = canonicalConfigRef.current.runtime.connections.find(candidate => candidate.id === connectionId);
+      return Boolean(currentConnection && discoveryConnectionFingerprint(currentConnection) === identity.fingerprint);
+    };
+    if (!isCurrentDiscovery()) return;
+    setCatalogLoading(previous => ({ ...previous, [connectionId]: true }));
+    setCatalogErrors(previous => ({ ...previous, [connectionId]: null }));
+    const request = (async () => {
+      try {
+        const catalog = await discoverConnectionModels(connectionId);
+        if (!isCurrentDiscovery()) return;
+        setModelCatalogs(previous => ({ ...previous, [connectionId]: catalog }));
+        setCatalogStale(previous => ({ ...previous, [connectionId]: false }));
+      } catch (error) {
+        if (!isCurrentDiscovery()) return;
+        setCatalogStale(previous => ({ ...previous, [connectionId]: true }));
+        setCatalogErrors(previous => ({ ...previous, [connectionId]: t("sidebar.catalogFailed", { error: errorMessage(error) }) }));
+      } finally {
+        if (isCurrentDiscovery()) setCatalogLoading(previous => ({ ...previous, [connectionId]: false }));
+      }
+    })();
+    const requestEntry: DiscoveryRequest = { identity, promise: request };
+    discoveryInFlightRef.current.set(key, requestEntry);
+    try {
+      await request;
+    } finally {
+      if (discoveryInFlightRef.current.get(key)?.promise === request) discoveryInFlightRef.current.delete(key);
+    }
+  };
+
+  const loadKnowledge = async (
+    requestedGeneration = currentProjectGeneration(),
+    requestedChatId = activeChatIdRef.current,
+    requestedWorkspacePath = workspacePathRef.current,
+  ) => {
+    if (requestedGeneration === null || !requestedWorkspacePath) return;
+    const selectionEpoch = chatSelectionEpochRef.current;
+    const loadEpoch = ++knowledgeLoadEpochRef.current;
+    const isCurrentKnowledgeLoad = (): boolean =>
+      isCurrentProjectWorkspace(requestedGeneration, requestedWorkspacePath)
+      && knowledgeLoadEpochRef.current === loadEpoch;
+    const isCurrentRulesLoad = (): boolean =>
+      requestedChatId !== null
+      && isCurrentChatOperation(requestedGeneration, requestedChatId, selectionEpoch, requestedWorkspacePath);
     setKnowledgeBusy(true);
     try {
+      const rulesPromise = requestedChatId ? getChatToolPermissionRules(requestedChatId) : Promise.resolve([] as ToolPermissionRule[]);
       const [loadedMemories, loadedSkills, loadedRules] = await Promise.all([
-        invoke<DurableMemory[]>("get_durable_memories"),
-        invoke<ProjectSkill[]>("list_project_skills", { workspacePath }),
-        invoke<ToolPermissionRule[]>("get_tool_permission_rules"),
+        getDurableMemories(),
+        listProjectSkills(requestedWorkspacePath),
+        rulesPromise,
       ]);
+      if (!isCurrentKnowledgeLoad()) return;
       setMemories(loadedMemories);
       setSkills(loadedSkills);
-      setPermissionRules(loadedRules);
-    } catch (err) {
-      alert("Failed to load project knowledge: " + err);
+      if (requestedChatId === null || isCurrentRulesLoad()) setPermissionRules(loadedRules);
+    } catch (error) {
+      if (isCurrentKnowledgeLoad() && (requestedChatId === null || isCurrentRulesLoad())) {
+        window.alert(t("app.failedLoadKnowledge", { error: errorMessage(error) }));
+      }
     } finally {
-      setKnowledgeBusy(false);
+      if (isCurrentKnowledgeLoad()) setKnowledgeBusy(false);
     }
   };
 
   const handleOpenKnowledge = async () => {
-    if (!workspacePath) return;
+    const projectGeneration = currentProjectGeneration();
+    const chatId = activeChatIdRef.current;
+    const currentWorkspacePath = workspacePathRef.current;
+    if (projectGeneration === null || !currentWorkspacePath) return;
     setShowKnowledge(true);
-    await loadKnowledge();
+    await loadKnowledge(projectGeneration, chatId, currentWorkspacePath);
   };
 
   const handleSaveMemory = async () => {
+    const projectGeneration = currentProjectGeneration();
+    const chatId = activeChatIdRef.current;
+    const currentWorkspacePath = workspacePathRef.current;
+    if (projectGeneration === null || !currentWorkspacePath) return;
     try {
-      await invoke("save_durable_memory", {
+      await saveDurableMemory({
         id: memoryDraft.id ?? null,
         agentId: memoryDraft.agent_id,
         key: memoryDraft.key,
         observation: memoryDraft.observation,
+        expectedProjectGeneration: projectGeneration,
       });
+      if (!isCurrentProjectWorkspace(projectGeneration, currentWorkspacePath)) return;
       setMemoryDraft({ agent_id: "ceo", key: "", observation: "", timestamp: "" });
-      await loadKnowledge();
-    } catch (err) {
-      alert("Failed to save memory: " + err);
+      await loadKnowledge(projectGeneration, chatId, currentWorkspacePath);
+    } catch (error) {
+      if (isCurrentProjectWorkspace(projectGeneration, currentWorkspacePath)) {
+        window.alert(t("app.failedSaveMemory", { error: errorMessage(error) }));
+      }
     }
   };
 
-  const handleDeleteMemory = async (id?: number) => {
-    if (!id || !window.confirm("Delete this memory?")) return;
+  const handleDeleteMemory = async (id: number | null | undefined) => {
+    if (id == null || !window.confirm(t("knowledge.deleteMemoryConfirm"))) return;
+    const projectGeneration = currentProjectGeneration();
+    const chatId = activeChatIdRef.current;
+    const currentWorkspacePath = workspacePathRef.current;
+    if (projectGeneration === null || !currentWorkspacePath) return;
     try {
-      await invoke("delete_durable_memory", { id });
-      await loadKnowledge();
-    } catch (err) {
-      alert("Failed to delete memory: " + err);
+      await deleteDurableMemory(id, projectGeneration);
+      if (!isCurrentProjectWorkspace(projectGeneration, currentWorkspacePath)) return;
+      await loadKnowledge(projectGeneration, chatId, currentWorkspacePath);
+    } catch (error) {
+      if (isCurrentProjectWorkspace(projectGeneration, currentWorkspacePath)) {
+        window.alert(t("app.failedDeleteMemory", { error: errorMessage(error) }));
+      }
     }
   };
 
   const handleSaveSkill = async () => {
+    const projectGeneration = currentProjectGeneration();
+    const chatId = activeChatIdRef.current;
+    const currentWorkspacePath = workspacePathRef.current;
+    if (projectGeneration === null || !currentWorkspacePath) return;
     try {
-      await invoke("save_project_skill", {
-        workspacePath,
+      await saveProjectSkill({
+        workspacePath: currentWorkspacePath,
         name: skillDraft.name,
         content: skillDraft.content,
+        expectedProjectGeneration: projectGeneration,
       });
+      if (!isCurrentProjectWorkspace(projectGeneration, currentWorkspacePath)) return;
       setSkillDraft({ name: "", content: "", updated_at: "" });
-      await loadKnowledge();
-    } catch (err) {
-      alert("Failed to save skill: " + err);
+      await loadKnowledge(projectGeneration, chatId, currentWorkspacePath);
+    } catch (error) {
+      if (isCurrentProjectWorkspace(projectGeneration, currentWorkspacePath)) {
+        window.alert(t("app.failedSaveSkill", { error: errorMessage(error) }));
+      }
     }
   };
 
   const handleDeleteSkill = async (name: string) => {
-    if (!window.confirm(`Delete skill ${name}?`)) return;
+    if (!name || !window.confirm(t("knowledge.deleteSkillConfirm", { name }))) return;
+    const projectGeneration = currentProjectGeneration();
+    const chatId = activeChatIdRef.current;
+    const currentWorkspacePath = workspacePathRef.current;
+    if (projectGeneration === null || !currentWorkspacePath) return;
     try {
-      await invoke("delete_project_skill", { workspacePath, name });
-      await loadKnowledge();
-    } catch (err) {
-      alert("Failed to delete skill: " + err);
+      await deleteProjectSkill(currentWorkspacePath, name, projectGeneration);
+      if (!isCurrentProjectWorkspace(projectGeneration, currentWorkspacePath)) return;
+      await loadKnowledge(projectGeneration, chatId, currentWorkspacePath);
+    } catch (error) {
+      if (isCurrentProjectWorkspace(projectGeneration, currentWorkspacePath)) {
+        window.alert(t("app.failedDeleteSkill", { error: errorMessage(error) }));
+      }
     }
   };
 
-  const handleDeletePermissionRule = async (id?: number) => {
-    if (!id || !window.confirm("Delete this permission rule?")) return;
+  const handleDeletePermissionRule = async (id: number | null | undefined) => {
+    if (!activeChatId || id == null || !window.confirm(t("knowledge.deletePermissionConfirm"))) return;
+    const projectGeneration = currentProjectGeneration();
+    const chatId = activeChatId;
+    const selectionEpoch = chatSelectionEpochRef.current;
+    const currentWorkspacePath = workspacePathRef.current;
+    if (projectGeneration === null || !currentWorkspacePath) return;
+    const isCurrentPermissionOperation = (): boolean =>
+      isCurrentChatOperation(projectGeneration, chatId, selectionEpoch, currentWorkspacePath);
     try {
-      await invoke("delete_tool_permission_rule", { id });
-      await loadKnowledge();
-    } catch (err) {
-      alert("Failed to delete permission rule: " + err);
+      await deleteChatToolPermissionRule(chatId, id, projectGeneration);
+      if (!isCurrentPermissionOperation()) return;
+      await loadKnowledge(projectGeneration, chatId, currentWorkspacePath);
+    } catch (error) {
+      if (isCurrentPermissionOperation()) {
+        window.alert(t("app.failedDeletePermission", { error: errorMessage(error) }));
+      }
     }
   };
 
-  const formatApprovalInput = (input: string) => {
+  const handleChatSettingsChange = async (patch: ChatRuntimeSettingsPatch) => {
+    const chatId = activeChatIdRef.current;
+    const projectGeneration = currentProjectGeneration();
+    const currentEntry = chatId ? chatRuntimeSettingsRef.current.get(chatId) : null;
+    const current = currentEntry && projectGeneration !== null && currentEntry.projectGeneration === projectGeneration
+      ? currentEntry.settings
+      : null;
+    if (!chatId || projectGeneration === null || !current) return;
+    const next = mergeChatRuntimeSettings(current, patch);
+    chatRuntimeSettingsRef.current.set(chatId, { projectGeneration, settings: next });
+    applyRuntimeSettings(next, projectGeneration);
+    try {
+      await enqueueSettingsSnapshot(chatId, next);
+    } catch {
+      // The queue keeps the optimistic draft and exposes the localized retry state.
+    }
+  };
+
+  const activeApprovals = Object.values(pendingToolApprovals)
+    .filter(approval => approval.chat_id === activeChatId
+      && approval.project_generation === projectGenerationRef.current
+      && sameRunIdentity(processingRunsRef.current[approval.chat_id], {
+        project_generation: approval.project_generation,
+        chat_id: approval.chat_id,
+        run_id: approval.run_id,
+      }))
+    .sort((left, right) => left.approval_id.localeCompare(right.approval_id));
+  const selectedApproval = activeApprovals.find(approval => approval.approval_id === activeApprovalId) ?? activeApprovals[0] ?? null;
+
+  useEffect(() => {
+    if (!selectedApproval && activeApprovals.length === 0) {
+      setActiveApprovalId(null);
+    } else if (selectedApproval && activeApprovalId !== selectedApproval.approval_id) {
+      setActiveApprovalId(selectedApproval.approval_id);
+    }
+  }, [activeApprovalId, activeApprovals.length, selectedApproval]);
+
+  const handleResolveToolApproval = async (approved: boolean) => {
+    if (!selectedApproval || approvalBusy) return;
+    const projectGeneration = currentProjectGeneration();
+    const approval = selectedApproval;
+    const processing = processingRunsRef.current[approval.chat_id];
+    if (projectGeneration === null || approval.project_generation !== projectGeneration || !sameRunIdentity(processing, {
+      project_generation: approval.project_generation,
+      chat_id: approval.chat_id,
+      run_id: approval.run_id,
+    })) return;
+    setApprovalBusy(true);
+    try {
+      const resolved = await resolveToolApproval({
+        approvalId: approval.approval_id,
+        chatId: approval.chat_id,
+        turnId: approval.turn_id,
+        policyRevision: approval.policy_revision,
+        approved,
+        remember: rememberToolDecision,
+        scope: rememberToolScope,
+        expectedProjectGeneration: projectGeneration,
+        expectedRunId: approval.run_id,
+      });
+      if (!sameRunIdentity(processingRunsRef.current[approval.chat_id], {
+        project_generation: approval.project_generation,
+        chat_id: approval.chat_id,
+        run_id: approval.run_id,
+      })) return;
+      if (!resolved) appendChatLog(approval.chat_id, t("app.approvalAlreadyResolved"), projectGeneration);
+      else appendChatLog(approval.chat_id, t("app.approvalResolved", {
+        decision: approved ? t("approval.approve") : t("approval.reject"),
+        tool: approval.tool_name,
+        agent: approval.agent_id,
+      }), projectGeneration);
+      setPendingToolApprovals(previous => {
+        const next = { ...previous };
+        delete next[approval.approval_id];
+        return next;
+      });
+      setActiveApprovalId(null);
+      setRememberToolDecision(false);
+      setRememberToolScope("exact");
+    } catch (error) {
+      if (isProjectGenerationActive(projectGeneration) && sameRunIdentity(processingRunsRef.current[approval.chat_id], {
+        project_generation: approval.project_generation,
+        chat_id: approval.chat_id,
+        run_id: approval.run_id,
+      })) {
+        window.alert(t("app.failedResolveApproval", { error: errorMessage(error) }));
+      }
+    } finally {
+      if (isProjectGenerationActive(projectGeneration)
+        && sameRunIdentity(processingRunsRef.current[approval.chat_id], {
+          project_generation: approval.project_generation,
+          chat_id: approval.chat_id,
+          run_id: approval.run_id,
+        })) setApprovalBusy(false);
+    }
+  };
+
+  const formatApprovalInput = (input: string): string => {
     try {
       return JSON.stringify(JSON.parse(input), null, 2);
     } catch {
@@ -840,76 +1737,38 @@ function App() {
     }
   };
 
-  const visibleCheckpointFiles = checkpointFiles.filter((file) =>
+  const visibleCheckpointFiles = checkpointFiles.filter(file =>
     file.relative_path.toLowerCase().includes(checkpointFilter.toLowerCase()) ||
-    file.status.toLowerCase().includes(checkpointFilter.toLowerCase())
+    file.status.toLowerCase().includes(checkpointFilter.toLowerCase()),
   );
 
-  const checkpointSizeLabel = (file: CheckpointFileChange) => {
-    const before = file.before_byte_count == null ? "missing" : `${file.before_byte_count.toLocaleString()} B`;
-    const after = file.after_byte_count == null ? "missing" : `${file.after_byte_count.toLocaleString()} B`;
-    return `${before} -> ${after}`;
+  const checkpointSizeLabel = (file: CheckpointFileChange): string => {
+    const before = file.before_byte_count == null ? t("checkpoint.missing") : `${file.before_byte_count.toLocaleString()} B`;
+    const after = file.after_byte_count == null ? t("checkpoint.missing") : `${file.after_byte_count.toLocaleString()} B`;
+    return `${before} → ${after}`;
   };
 
-  const checkpointActionLabel = (file: CheckpointFileChange) => {
-    if (checkpointRestoreTarget === "before" && file.before_byte_count == null && file.after_byte_count != null) {
-      return "Delete";
-    }
-    if (checkpointRestoreTarget === "after" && file.after_byte_count == null && file.before_byte_count != null) {
-      return "Delete";
-    }
-    return "Restore";
+  const checkpointActionLabel = (file: CheckpointFileChange): string => {
+    const shouldDelete = checkpointRestoreTarget === "before"
+      ? file.before_byte_count == null && file.after_byte_count != null
+      : file.after_byte_count == null && file.before_byte_count != null;
+    return shouldDelete ? t("checkpoint.delete") : t("checkpoint.restore");
   };
 
-  const renderApprovalPreview = (preview: string) => {
-    return preview.split("\n").map((line, index) => {
-      const isHeader = line.startsWith("--- ") || line.startsWith("+++ ");
-      const isAdded = line.startsWith("+ ") && !isHeader;
-      const isRemoved = line.startsWith("- ") && !isHeader;
-      return (
-        <div
-          key={`${index}-${line}`}
-          style={{
-            ...approvalStyles.diffLine,
-            ...(isHeader ? approvalStyles.diffHeader : {}),
-            ...(isAdded ? approvalStyles.diffAdded : {}),
-            ...(isRemoved ? approvalStyles.diffRemoved : {}),
-          }}
-        >
-          {line || " "}
-        </div>
-      );
-    });
-  };
-
-  const handleResolveToolApproval = async (approved: boolean) => {
-    if (!pendingToolApproval || approvalBusy) return;
-    setApprovalBusy(true);
-    const approval = pendingToolApproval;
-    try {
-      await invoke("resolve_tool_approval", {
-        toolCallId: approval.tool_call_id,
-        approved,
-        remember: rememberToolDecision,
-        scope: rememberToolScope,
-      });
-      appendChatLog(
-        approval.chat_id,
-        `${approved ? "Approved" : "Rejected"} ${approval.tool_name} for ${approval.agent_id}.`,
-      );
-      setPendingToolApproval(null);
-      setRememberToolDecision(false);
-      setRememberToolScope("exact");
-    } catch (err) {
-      alert("Failed to resolve tool approval: " + err);
-    } finally {
-      setApprovalBusy(false);
-    }
-  };
+  const renderApprovalPreview = (preview: string) => preview.split("\n").map((line, index) => {
+    const isHeader = line.startsWith("--- ") || line.startsWith("+++ ");
+    const isAdded = line.startsWith("+ ") && !isHeader;
+    const isRemoved = line.startsWith("- ") && !isHeader;
+    return <div key={`${index}-${line}`} style={{
+      ...approvalStyles.diffLine,
+      ...(isHeader ? approvalStyles.diffHeader : {}),
+      ...(isAdded ? approvalStyles.diffAdded : {}),
+      ...(isRemoved ? approvalStyles.diffRemoved : {}),
+    }}>{line || " "}</div>;
+  });
 
   return (
     <div className="app-container">
-      {/* 1. Left Sidebar panel */}
       <Sidebar
         chats={chats}
         activeChatId={activeChatId}
@@ -919,6 +1778,7 @@ function App() {
         onRenameChat={handleRenameChat}
         onDeleteChat={handleDeleteChat}
         workspacePath={workspacePath}
+        projectGeneration={projectGenerationRef.current}
         onSelectWorkspace={handleSelectWorkspace}
         onOpenKnowledge={handleOpenKnowledge}
         config={config}
@@ -926,11 +1786,12 @@ function App() {
         onStartCodexLogin={handleStartCodexLogin}
         onLogoutCodex={handleLogoutCodex}
         isCodexLoginBusy={isCodexLoginBusy}
-        cavemanMode={cavemanMode}
-        onToggleCaveman={() => setCavemanMode(prev => !prev)}
+        modelCatalogs={modelCatalogs}
+        catalogLoading={catalogLoading}
+        catalogErrors={catalogErrors}
+        catalogStale={catalogStale}
+        onDiscoverModels={handleDiscoverModels}
       />
-
-      {/* 2. Central chat window */}
       <ChatWindow
         chatId={activeChatId}
         messages={messages}
@@ -949,670 +1810,163 @@ function App() {
         onSendMessage={handleSendMessage}
         isProcessing={activeChatProcessing}
         workspacePath={workspacePath}
+        config={config}
+        runtimeSettings={runtimeSettings}
+        settingsBusy={settingsBusy}
+        settingsError={settingsError}
+        onRuntimeSettingsChange={handleChatSettingsChange}
+        onRuntimeSettingsRetry={handleRetryChatSettings}
+        modelCatalogs={modelCatalogs}
+        catalogLoading={catalogLoading}
+        onDiscoverModels={handleDiscoverModels}
       />
+      <AgentTracker agents={agentStates} logs={logs} toolCalls={toolCalls} tokenStats={tokenStats} />
 
-      {/* 3. Right Agent Tracker panel */}
-      <AgentTracker
-      agents={agentStates}
-      logs={logs}
-      toolCalls={toolCalls}
-      tokenStats={tokenStats}
-      cavemanMode={cavemanMode}
-      />
       {showCheckpointFiles && (
         <div style={checkpointStyles.overlay}>
           <div style={checkpointStyles.modal}>
             <div style={checkpointStyles.header}>
               <div>
-                <div style={checkpointStyles.eyebrow}>Checkpoint files</div>
-                <h3 style={checkpointStyles.title}>Turn #{checkpointTurnId}</h3>
+                <div style={checkpointStyles.eyebrow}>{t("checkpoint.title")}</div>
+                <h3 style={checkpointStyles.title}>{t("checkpoint.turn", { turn: checkpointTurnId ?? "—" })}</h3>
               </div>
-              <button
-                className="btn btn-secondary"
-                onClick={() => setShowCheckpointFiles(false)}
-                disabled={checkpointBusy}
-              >
-                Close
-              </button>
+              <button className="btn btn-secondary" onClick={() => setShowCheckpointFiles(false)} disabled={checkpointBusy}>{t("common.close")}</button>
             </div>
             <div style={checkpointStyles.toolbar}>
               <div style={checkpointStyles.segmented}>
-                {(["before", "after"] as const).map((target) => (
-                  <button
-                    key={target}
-                    type="button"
-                    className={`btn ${checkpointRestoreTarget === target ? "btn-primary" : "btn-secondary"}`}
-                    onClick={() => setCheckpointRestoreTarget(target)}
-                    disabled={checkpointBusy}
-                  >
-                    {target}
+                {(["before", "after"] as const).map(target => (
+                  <button key={target} type="button" className={`btn ${checkpointRestoreTarget === target ? "btn-primary" : "btn-secondary"}`} onClick={() => setCheckpointRestoreTarget(target)} disabled={checkpointBusy}>
+                    {target === "before" ? t("checkpoint.before") : t("checkpoint.after")}
                   </button>
                 ))}
               </div>
-              <input
-                className="input-text"
-                style={checkpointStyles.search}
-                placeholder="Filter files or status..."
-                value={checkpointFilter}
-                onChange={(event) => setCheckpointFilter(event.target.value)}
-              />
-              <span style={checkpointStyles.count}>{visibleCheckpointFiles.length} / {checkpointFiles.length} files</span>
+              <input className="input-text" style={checkpointStyles.search} placeholder={t("checkpoint.filter")} value={checkpointFilter} onChange={event => setCheckpointFilter(event.target.value)} />
+              <span style={checkpointStyles.count}>{t("checkpoint.fileCount", { visible: visibleCheckpointFiles.length, total: checkpointFiles.length })}</span>
             </div>
             <div style={checkpointStyles.list}>
-              {checkpointBusy && checkpointFiles.length === 0 ? (
-                <div style={checkpointStyles.empty}>Loading checkpoint files...</div>
-              ) : visibleCheckpointFiles.length === 0 ? (
-                <div style={checkpointStyles.empty}>No checkpoint files match the current filter.</div>
-              ) : visibleCheckpointFiles.map((file) => (
+              {checkpointBusy && checkpointFiles.length === 0 ? <div style={checkpointStyles.empty}>{t("checkpoint.loading")}</div> : visibleCheckpointFiles.length === 0 ? <div style={checkpointStyles.empty}>{t("checkpoint.noMatch")}</div> : visibleCheckpointFiles.map(file => (
                   <div key={file.relative_path} style={checkpointStyles.row}>
-                    <div style={checkpointStyles.fileInfo}>
-                      <strong>{file.relative_path}</strong>
-                      <span>
-                        <span style={checkpointStyles.status}>{file.status}</span>
-                        {checkpointSizeLabel(file)}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => handleRestoreCheckpointFile(file.relative_path)}
-                      disabled={checkpointBusy}
-                    >
-                      {checkpointActionLabel(file)}
-                    </button>
-                  </div>
-                ))}
+                  <div style={checkpointStyles.fileInfo}><strong>{file.relative_path}</strong><span><span style={checkpointStyles.status}>{t(CHECKPOINT_STATUS_KEYS[file.status])}</span>{checkpointSizeLabel(file)}</span></div>
+                  <button type="button" className="btn btn-secondary" onClick={() => handleRestoreCheckpointFile(file.relative_path)} disabled={checkpointBusy}>{checkpointActionLabel(file)}</button>
+                </div>
+              ))}
             </div>
           </div>
         </div>
       )}
+
       {showKnowledge && (
         <div style={knowledgeStyles.overlay}>
           <div style={knowledgeStyles.modal}>
             <div style={knowledgeStyles.header}>
-              <div>
-                <div style={knowledgeStyles.eyebrow}>Project knowledge</div>
-                <h3 style={knowledgeStyles.title}>{knowledgeTab}</h3>
-              </div>
-              <button className="btn btn-secondary" onClick={() => setShowKnowledge(false)}>Close</button>
+              <div><div style={knowledgeStyles.eyebrow}>{t("knowledge.title")}</div><h3 style={knowledgeStyles.title}>{t(`knowledge.${knowledgeTab}`)}</h3></div>
+              <button className="btn btn-secondary" onClick={() => setShowKnowledge(false)}>{t("common.close")}</button>
             </div>
             <div style={knowledgeStyles.tabs}>
-              {(["memory", "skills", "permissions"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  className={`btn ${knowledgeTab === tab ? "btn-primary" : "btn-secondary"}`}
-                  onClick={() => setKnowledgeTab(tab)}
-                >
-                  {tab}
-                </button>
-              ))}
-              <button className="btn btn-secondary" onClick={loadKnowledge} disabled={knowledgeBusy}>Refresh</button>
+              {(["memory", "skills", "permissions"] as const).map(tab => <button key={tab} type="button" className={`btn ${knowledgeTab === tab ? "btn-primary" : "btn-secondary"}`} onClick={() => setKnowledgeTab(tab)}>{t(`knowledge.${tab}`)}</button>)}
+              <button className="btn btn-secondary" onClick={() => void loadKnowledge()} disabled={knowledgeBusy}>{t("common.refresh")}</button>
             </div>
             <div style={knowledgeStyles.body}>
-              {knowledgeTab === "memory" && (
-                <div style={knowledgeStyles.grid}>
-                  <div style={knowledgeStyles.list}>
-                    {memories.length === 0 ? (
-                      <div style={knowledgeStyles.empty}>No durable memories saved.</div>
-                    ) : memories.map((memory) => (
-                      <button
-                        key={memory.id}
-                        type="button"
-                        style={knowledgeStyles.item}
-                        onClick={() => setMemoryDraft(memory)}
-                      >
-                        <strong>{memory.key}</strong>
-                        <span>{memory.agent_id}</span>
-                        <p>{memory.observation}</p>
-                      </button>
-                    ))}
-                  </div>
-                  <div style={knowledgeStyles.editor}>
-                    <input
-                      className="input-text"
-                      placeholder="Agent id"
-                      value={memoryDraft.agent_id}
-                      onChange={(e) => setMemoryDraft({ ...memoryDraft, agent_id: e.target.value })}
-                    />
-                    <input
-                      className="input-text"
-                      placeholder="Memory key"
-                      value={memoryDraft.key}
-                      onChange={(e) => setMemoryDraft({ ...memoryDraft, key: e.target.value })}
-                    />
-                    <textarea
-                      style={knowledgeStyles.textarea}
-                      placeholder="Observation"
-                      value={memoryDraft.observation}
-                      onChange={(e) => setMemoryDraft({ ...memoryDraft, observation: e.target.value })}
-                    />
-                    <div style={knowledgeStyles.actions}>
-                      <button className="btn btn-secondary" onClick={() => setMemoryDraft({ agent_id: "ceo", key: "", observation: "", timestamp: "" })}>New</button>
-                      <button className="btn btn-secondary" onClick={() => handleDeleteMemory(memoryDraft.id)} disabled={!memoryDraft.id}>Delete</button>
-                      <button className="btn btn-primary" onClick={handleSaveMemory}>Save memory</button>
-                    </div>
-                  </div>
+              {knowledgeTab === "memory" && <div style={knowledgeStyles.grid}>
+                <div style={knowledgeStyles.list}>{memories.length === 0 ? <div style={knowledgeStyles.empty}>{t("knowledge.noMemories")}</div> : memories.map(memory => <button key={memory.id} type="button" style={knowledgeStyles.item} onClick={() => setMemoryDraft(memory)}><strong>{memory.key}</strong><span>{memory.agent_id}</span><p>{memory.observation}</p></button>)}</div>
+                <div style={knowledgeStyles.editor}>
+                  <input className="input-text" placeholder={t("knowledge.agentId")} value={memoryDraft.agent_id} onChange={event => setMemoryDraft({ ...memoryDraft, agent_id: event.target.value })} />
+                  <input className="input-text" placeholder={t("knowledge.memoryKey")} value={memoryDraft.key} onChange={event => setMemoryDraft({ ...memoryDraft, key: event.target.value })} />
+                  <textarea style={knowledgeStyles.textarea} placeholder={t("knowledge.observation")} value={memoryDraft.observation} onChange={event => setMemoryDraft({ ...memoryDraft, observation: event.target.value })} />
+                  <div style={knowledgeStyles.actions}><button className="btn btn-secondary" onClick={() => setMemoryDraft({ agent_id: "ceo", key: "", observation: "", timestamp: "" })}>{t("common.new")}</button><button className="btn btn-secondary" onClick={() => handleDeleteMemory(memoryDraft.id)} disabled={memoryDraft.id == null}>{t("common.delete")}</button><button className="btn btn-primary" onClick={handleSaveMemory}>{t("knowledge.saveMemory")}</button></div>
                 </div>
-              )}
-              {knowledgeTab === "skills" && (
-                <div style={knowledgeStyles.grid}>
-                  <div style={knowledgeStyles.list}>
-                    {skills.length === 0 ? (
-                      <div style={knowledgeStyles.empty}>No project skills in .codemycode/skills.</div>
-                    ) : skills.map((skill) => (
-                      <button
-                        key={skill.name}
-                        type="button"
-                        style={knowledgeStyles.item}
-                        onClick={() => setSkillDraft(skill)}
-                      >
-                        <strong>{skill.name}</strong>
-                        <p>{skill.content.slice(0, 180)}</p>
-                      </button>
-                    ))}
-                  </div>
-                  <div style={knowledgeStyles.editor}>
-                    <input
-                      className="input-text"
-                      placeholder="skill-name"
-                      value={skillDraft.name}
-                      onChange={(e) => setSkillDraft({ ...skillDraft, name: e.target.value })}
-                    />
-                    <textarea
-                      style={knowledgeStyles.textareaLarge}
-                      placeholder={"---\nwhen_to_use: React, Rust, auth\n---\nSkill instructions..."}
-                      value={skillDraft.content}
-                      onChange={(e) => setSkillDraft({ ...skillDraft, content: e.target.value })}
-                    />
-                    <div style={knowledgeStyles.actions}>
-                      <button className="btn btn-secondary" onClick={() => setSkillDraft({ name: "", content: "", updated_at: "" })}>New</button>
-                      <button className="btn btn-secondary" onClick={() => handleDeleteSkill(skillDraft.name)} disabled={!skillDraft.name}>Delete</button>
-                      <button className="btn btn-primary" onClick={handleSaveSkill}>Save skill</button>
-                    </div>
-                  </div>
-                </div>
-              )}
-              {knowledgeTab === "permissions" && (
-                <div style={knowledgeStyles.ruleList}>
-                  {permissionRules.length === 0 ? (
-                    <div style={knowledgeStyles.empty}>No remembered tool permission rules.</div>
-                  ) : permissionRules.map((rule) => (
-                    <div key={rule.id} style={knowledgeStyles.ruleRow}>
-                      <div>
-                        <strong>{rule.tool_name}</strong>
-                        <span style={knowledgeStyles.ruleDecision}>{rule.decision}</span>
-                        <span style={knowledgeStyles.ruleDecision}>{rule.scope}</span>
-                        {rule.pattern && <span style={knowledgeStyles.ruleDecision}>{rule.pattern}</span>}
-                        <pre style={knowledgeStyles.ruleInput}>{formatApprovalInput(rule.input)}</pre>
-                      </div>
-                      <button className="btn btn-secondary" onClick={() => handleDeletePermissionRule(rule.id)}>Delete</button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              </div>}
+              {knowledgeTab === "skills" && <div style={knowledgeStyles.grid}>
+                <div style={knowledgeStyles.list}>{skills.length === 0 ? <div style={knowledgeStyles.empty}>{t("knowledge.noSkills")}</div> : skills.map(skill => <button key={skill.name} type="button" style={knowledgeStyles.item} onClick={() => setSkillDraft(skill)}><strong>{skill.name}</strong><p>{skill.content.slice(0, 180)}</p></button>)}</div>
+                <div style={knowledgeStyles.editor}><input className="input-text" placeholder={t("knowledge.skillName")} value={skillDraft.name} onChange={event => setSkillDraft({ ...skillDraft, name: event.target.value })} /><textarea style={knowledgeStyles.textareaLarge} placeholder={t("knowledge.skillContent")} value={skillDraft.content} onChange={event => setSkillDraft({ ...skillDraft, content: event.target.value })} /><div style={knowledgeStyles.actions}><button className="btn btn-secondary" onClick={() => setSkillDraft({ name: "", content: "", updated_at: "" })}>{t("common.new")}</button><button className="btn btn-secondary" onClick={() => handleDeleteSkill(skillDraft.name)} disabled={!skillDraft.name}>{t("common.delete")}</button><button className="btn btn-primary" onClick={handleSaveSkill}>{t("knowledge.saveSkill")}</button></div></div>
+              </div>}
+              {knowledgeTab === "permissions" && <div style={knowledgeStyles.ruleList}>{permissionRules.length === 0 ? <div style={knowledgeStyles.empty}>{t("knowledge.noPermissions")}</div> : permissionRules.map(rule => <div key={rule.id} style={knowledgeStyles.ruleRow}><div><strong>{rule.tool_name}</strong><span style={knowledgeStyles.ruleDecision}>{permissionLabelKey(rule.decision) ? t(permissionLabelKey(rule.decision) as MessageKey) : rule.decision}</span><span style={knowledgeStyles.ruleDecision}>{permissionLabelKey(rule.scope) ? t(permissionLabelKey(rule.scope) as MessageKey) : rule.scope}</span>{rule.pattern && <span style={knowledgeStyles.ruleDecision}>{rule.pattern}</span>}<pre style={knowledgeStyles.ruleInput}>{formatApprovalInput(rule.input)}</pre></div><button className="btn btn-secondary" onClick={() => handleDeletePermissionRule(rule.id)}>{t("common.delete")}</button></div>)}</div>}
             </div>
           </div>
         </div>
       )}
-      {pendingToolApproval && (
+
+      {selectedApproval && (
         <div style={approvalStyles.overlay}>
           <div style={approvalStyles.modal}>
             <div style={approvalStyles.header}>
-              <div>
-                <div style={approvalStyles.eyebrow}>Tool approval</div>
-                <h3 style={approvalStyles.title}>{pendingToolApproval.tool_name}</h3>
-              </div>
-              <span style={approvalStyles.agentBadge}>{pendingToolApproval.agent_id}</span>
+              <div><div style={approvalStyles.eyebrow}>{t("approval.title")}</div><h3 style={approvalStyles.title}>{selectedApproval.tool_name}</h3><div style={approvalStyles.pending}>{t("approval.pendingCount", { count: activeApprovals.length })}</div></div>
+              <span style={approvalStyles.agentBadge}>{selectedApproval.agent_id}</span>
             </div>
-            <p style={approvalStyles.risk}>{pendingToolApproval.risk}</p>
-            {pendingToolApproval.preview && (
-              <div style={approvalStyles.previewBlock}>
-                <div style={approvalStyles.previewTitle}>Preview</div>
-                <div style={approvalStyles.preview}>{renderApprovalPreview(pendingToolApproval.preview)}</div>
-              </div>
-            )}
-            <label style={approvalStyles.rememberRow}>
-              <input
-                type="checkbox"
-                checked={rememberToolDecision}
-                onChange={(event) => setRememberToolDecision(event.target.checked)}
-                disabled={approvalBusy}
-              />
-              <span>Remember this decision</span>
-            </label>
-            {rememberToolDecision && (
-              <select
-                style={approvalStyles.scopeSelect}
-                value={rememberToolScope}
-                onChange={(event) => setRememberToolScope(event.target.value as "exact" | "path_prefix")}
-                disabled={approvalBusy}
-              >
-                <option value="exact">Exact tool input only</option>
-                {["create_dir", "create_file", "write_file", "append_file", "edit_file"].includes(pendingToolApproval.tool_name) && (
-                  <option value="path_prefix">Same target directory</option>
-                )}
-              </select>
-            )}
-            <pre style={approvalStyles.input}>{formatApprovalInput(pendingToolApproval.input)}</pre>
-            <div style={approvalStyles.actions}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => handleResolveToolApproval(false)}
-                disabled={approvalBusy}
-              >
-                Reject
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => handleResolveToolApproval(true)}
-                disabled={approvalBusy}
-              >
-                Approve
-              </button>
-            </div>
+            {activeApprovals.length > 1 && <div style={approvalStyles.queueControls}><button className="btn btn-secondary" onClick={() => { const index = activeApprovals.findIndex(item => item.approval_id === selectedApproval.approval_id); setActiveApprovalId(activeApprovals[(index - 1 + activeApprovals.length) % activeApprovals.length].approval_id); }}>{t("approval.previous")}</button><button className="btn btn-secondary" onClick={() => { const index = activeApprovals.findIndex(item => item.approval_id === selectedApproval.approval_id); setActiveApprovalId(activeApprovals[(index + 1) % activeApprovals.length].approval_id); }}>{t("approval.next")}</button></div>}
+            <p style={approvalStyles.risk}>{selectedApproval.risk}</p>
+            {selectedApproval.preview && <div style={approvalStyles.previewBlock}><div style={approvalStyles.previewTitle}>{t("approval.preview")}</div><div style={approvalStyles.preview}>{renderApprovalPreview(selectedApproval.preview)}</div></div>}
+            <label style={approvalStyles.rememberRow}><input type="checkbox" checked={rememberToolDecision} onChange={event => setRememberToolDecision(event.target.checked)} disabled={approvalBusy} /><span>{t("approval.remember")}</span></label>
+            {rememberToolDecision && <select style={approvalStyles.scopeSelect} value={rememberToolScope} onChange={event => setRememberToolScope(event.target.value as "exact" | "path_prefix")} disabled={approvalBusy}><option value="exact">{t("approval.exact")}</option>{["create_dir", "create_file", "write_file", "append_file", "edit_file"].includes(selectedApproval.tool_name) && <option value="path_prefix">{t("approval.pathPrefix")}</option>}</select>}
+            <pre style={approvalStyles.input}>{formatApprovalInput(selectedApproval.input)}</pre>
+            <div style={approvalStyles.actions}><button type="button" className="btn btn-secondary" onClick={() => handleResolveToolApproval(false)} disabled={approvalBusy}>{t("approval.reject")}</button><button type="button" className="btn btn-primary" onClick={() => handleResolveToolApproval(true)} disabled={approvalBusy}>{t("approval.approve")}</button></div>
           </div>
         </div>
       )}
     </div>
   );
-}
+};
 
 const checkpointStyles: Record<string, CSSProperties> = {
-  overlay: {
-    position: "fixed",
-    inset: 0,
-    background: "rgba(2, 6, 23, 0.72)",
-    backdropFilter: "blur(10px)",
-    zIndex: 46,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: "24px",
-  },
-  modal: {
-    width: "min(820px, 100%)",
-    height: "min(680px, 86vh)",
-    background: "var(--bg-secondary)",
-    border: "1px solid var(--border-color)",
-    borderRadius: "8px",
-    boxShadow: "0 24px 80px rgba(0,0,0,0.42)",
-    display: "flex",
-    flexDirection: "column",
-    overflow: "hidden",
-  },
-  header: {
-    padding: "18px 20px",
-    borderBottom: "1px solid var(--border-color)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "16px",
-  },
-  eyebrow: {
-    fontSize: "11px",
-    color: "var(--text-muted)",
-    textTransform: "uppercase",
-    fontWeight: 700,
-  },
-  title: {
-    margin: "4px 0 0",
-    fontSize: "18px",
-    fontFamily: "var(--font-title)",
-  },
-  toolbar: {
-    padding: "12px 20px",
-    borderBottom: "1px solid var(--border-color)",
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-  },
-  segmented: {
-    display: "flex",
-    alignItems: "center",
-    gap: "6px",
-  },
-  search: {
-    flex: 1,
-    minWidth: 0,
-  },
-  count: {
-    color: "var(--text-muted)",
-    fontSize: "12px",
-    whiteSpace: "nowrap",
-  },
-  list: {
-    flex: 1,
-    minHeight: 0,
-    overflowY: "auto",
-    padding: "14px 20px",
-    display: "flex",
-    flexDirection: "column",
-    gap: "8px",
-  },
-  row: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "14px",
-    padding: "12px",
-    borderRadius: "8px",
-    border: "1px solid var(--border-color)",
-    background: "var(--bg-card)",
-  },
-  fileInfo: {
-    minWidth: 0,
-    display: "flex",
-    flexDirection: "column",
-    gap: "4px",
-    color: "var(--text-primary)",
-    overflowWrap: "anywhere",
-  },
-  status: {
-    display: "inline-block",
-    minWidth: "76px",
-    marginRight: "8px",
-    color: "var(--text-muted)",
-    textTransform: "uppercase",
-    fontSize: "11px",
-    fontWeight: 700,
-  },
-  empty: {
-    color: "var(--text-muted)",
-    border: "1px dashed var(--border-color)",
-    borderRadius: "8px",
-    padding: "18px",
-    textAlign: "center",
-  },
+  overlay: { position: "fixed", inset: 0, background: "rgba(2, 6, 23, 0.72)", backdropFilter: "blur(10px)", zIndex: 46, display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" },
+  modal: { width: "min(820px, 100%)", height: "min(680px, 86vh)", background: "var(--bg-secondary)", border: "1px solid var(--border-color)", borderRadius: "8px", boxShadow: "0 24px 80px rgba(0,0,0,0.42)", display: "flex", flexDirection: "column", overflow: "hidden" },
+  header: { padding: "18px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px" },
+  eyebrow: { fontSize: "11px", color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 700 },
+  title: { margin: "4px 0 0", fontSize: "18px", fontFamily: "var(--font-title)" },
+  toolbar: { padding: "12px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", alignItems: "center", gap: "12px" },
+  segmented: { display: "flex", alignItems: "center", gap: "6px" },
+  search: { flex: 1, minWidth: 0 },
+  count: { color: "var(--text-muted)", fontSize: "12px", whiteSpace: "nowrap" },
+  list: { flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 20px", display: "flex", flexDirection: "column", gap: "8px" },
+  row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "14px", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color)", background: "var(--bg-card)" },
+  fileInfo: { minWidth: 0, display: "flex", flexDirection: "column", gap: "4px", color: "var(--text-primary)", overflowWrap: "anywhere" },
+  status: { display: "inline-block", minWidth: "76px", marginRight: "8px", color: "var(--text-muted)", textTransform: "uppercase", fontSize: "11px", fontWeight: 700 },
+  empty: { color: "var(--text-muted)", border: "1px dashed var(--border-color)", borderRadius: "8px", padding: "18px", textAlign: "center" },
 };
 
 const approvalStyles: Record<string, CSSProperties> = {
-  overlay: {
-    position: "fixed",
-    inset: 0,
-    background: "rgba(2, 6, 23, 0.72)",
-    backdropFilter: "blur(10px)",
-    zIndex: 50,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: "24px",
-  },
-  modal: {
-    width: "min(620px, 100%)",
-    maxHeight: "80vh",
-    overflow: "hidden",
-    background: "var(--bg-secondary)",
-    border: "1px solid var(--border-color)",
-    borderRadius: "8px",
-    boxShadow: "0 24px 80px rgba(0,0,0,0.42)",
-    display: "flex",
-    flexDirection: "column",
-  },
-  header: {
-    padding: "18px 20px",
-    borderBottom: "1px solid var(--border-color)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "16px",
-  },
-  eyebrow: {
-    fontSize: "11px",
-    color: "var(--text-muted)",
-    textTransform: "uppercase",
-    fontWeight: 700,
-  },
-  title: {
-    margin: "4px 0 0",
-    fontSize: "18px",
-    fontFamily: "var(--font-title)",
-  },
-  agentBadge: {
-    fontSize: "12px",
-    color: "var(--text-secondary)",
-    background: "var(--bg-card)",
-    border: "1px solid var(--border-color)",
-    borderRadius: "999px",
-    padding: "5px 10px",
-  },
-  risk: {
-    margin: 0,
-    padding: "16px 20px 0",
-    color: "var(--text-secondary)",
-    fontSize: "13px",
-    lineHeight: 1.5,
-  },
-  previewBlock: {
-    margin: "16px 20px 0",
-    border: "1px solid var(--border-color)",
-    borderRadius: "8px",
-    overflow: "hidden",
-    background: "rgba(15,23,42,0.55)",
-  },
-  previewTitle: {
-    padding: "9px 12px",
-    borderBottom: "1px solid var(--border-color)",
-    color: "var(--text-muted)",
-    fontSize: "11px",
-    fontWeight: 700,
-    textTransform: "uppercase",
-  },
-  preview: {
-    margin: 0,
-    padding: "12px",
-    maxHeight: "260px",
-    overflow: "auto",
-    color: "var(--text-primary)",
-    fontFamily: "var(--font-mono)",
-    fontSize: "12px",
-    whiteSpace: "pre",
-  },
-  diffLine: {
-    minHeight: "18px",
-    padding: "1px 6px",
-    borderRadius: "4px",
-  },
-  diffHeader: {
-    color: "var(--text-muted)",
-    fontWeight: 700,
-    background: "rgba(255,255,255,0.04)",
-  },
-  diffAdded: {
-    color: "#b7f7c2",
-    background: "rgba(34, 197, 94, 0.16)",
-  },
-  diffRemoved: {
-    color: "#fecaca",
-    background: "rgba(239, 68, 68, 0.16)",
-  },
-  rememberRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: "10px",
-    margin: "14px 20px 0",
-    color: "var(--text-secondary)",
-    fontSize: "12px",
-  },
-  scopeSelect: {
-    margin: "10px 20px 0",
-    height: "34px",
-    borderRadius: "8px",
-    border: "1px solid var(--border-color)",
-    background: "var(--bg-card)",
-    color: "var(--text-primary)",
-    padding: "0 10px",
-    fontSize: "12px",
-  },
-  input: {
-    margin: "16px 20px",
-    padding: "14px",
-    maxHeight: "300px",
-    overflow: "auto",
-    background: "rgba(0,0,0,0.28)",
-    border: "1px solid var(--border-color)",
-    borderRadius: "8px",
-    color: "var(--text-primary)",
-    fontFamily: "var(--font-mono)",
-    fontSize: "12px",
-    whiteSpace: "pre-wrap",
-  },
-  actions: {
-    padding: "16px 20px",
-    borderTop: "1px solid var(--border-color)",
-    display: "flex",
-    justifyContent: "flex-end",
-    gap: "10px",
-  },
+  overlay: { position: "fixed", inset: 0, background: "rgba(2, 6, 23, 0.72)", backdropFilter: "blur(10px)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" },
+  modal: { width: "min(620px, 100%)", maxHeight: "80vh", overflow: "hidden", background: "var(--bg-secondary)", border: "1px solid var(--border-color)", borderRadius: "8px", boxShadow: "0 24px 80px rgba(0,0,0,0.42)", display: "flex", flexDirection: "column" },
+  header: { padding: "18px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px" },
+  eyebrow: { fontSize: "11px", color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 700 },
+  title: { margin: "4px 0 0", fontSize: "18px", fontFamily: "var(--font-title)" },
+  pending: { marginTop: "5px", color: "var(--text-muted)", fontSize: "11px" },
+  agentBadge: { fontSize: "12px", color: "var(--text-secondary)", background: "var(--bg-card)", border: "1px solid var(--border-color)", borderRadius: "999px", padding: "5px 10px" },
+  queueControls: { display: "flex", gap: "8px", padding: "10px 20px 0" },
+  risk: { margin: 0, padding: "16px 20px 0", color: "var(--text-secondary)", fontSize: "13px", lineHeight: 1.5 },
+  previewBlock: { margin: "16px 20px 0", border: "1px solid var(--border-color)", borderRadius: "8px", overflow: "hidden", background: "rgba(15,23,42,0.55)" },
+  previewTitle: { padding: "9px 12px", borderBottom: "1px solid var(--border-color)", color: "var(--text-muted)", fontSize: "11px", fontWeight: 700, textTransform: "uppercase" },
+  preview: { margin: 0, padding: "12px", maxHeight: "260px", overflow: "auto", color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "12px", whiteSpace: "pre" },
+  diffLine: { minHeight: "18px", padding: "1px 6px", borderRadius: "4px" },
+  diffHeader: { color: "var(--text-muted)", fontWeight: 700, background: "rgba(255,255,255,0.04)" },
+  diffAdded: { color: "#b7f7c2", background: "rgba(34, 197, 94, 0.16)" },
+  diffRemoved: { color: "#fecaca", background: "rgba(239, 68, 68, 0.16)" },
+  rememberRow: { display: "flex", alignItems: "center", gap: "10px", margin: "14px 20px 0", color: "var(--text-secondary)", fontSize: "12px" },
+  scopeSelect: { margin: "10px 20px 0", height: "34px", borderRadius: "8px", border: "1px solid var(--border-color)", background: "var(--bg-card)", color: "var(--text-primary)", padding: "0 10px", fontSize: "12px" },
+  input: { margin: "16px 20px", padding: "14px", maxHeight: "300px", overflow: "auto", background: "rgba(0,0,0,0.28)", border: "1px solid var(--border-color)", borderRadius: "8px", color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "12px", whiteSpace: "pre-wrap" },
+  actions: { padding: "16px 20px", borderTop: "1px solid var(--border-color)", display: "flex", justifyContent: "flex-end", gap: "10px" },
 };
 
 const knowledgeStyles: Record<string, CSSProperties> = {
-  overlay: {
-    position: "fixed",
-    inset: 0,
-    background: "rgba(2, 6, 23, 0.72)",
-    backdropFilter: "blur(10px)",
-    zIndex: 45,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: "24px",
-  },
-  modal: {
-    width: "min(980px, 100%)",
-    height: "min(760px, 88vh)",
-    background: "var(--bg-secondary)",
-    border: "1px solid var(--border-color)",
-    borderRadius: "8px",
-    boxShadow: "0 24px 80px rgba(0,0,0,0.42)",
-    display: "flex",
-    flexDirection: "column",
-    overflow: "hidden",
-  },
-  header: {
-    padding: "18px 20px",
-    borderBottom: "1px solid var(--border-color)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  eyebrow: {
-    fontSize: "11px",
-    color: "var(--text-muted)",
-    textTransform: "uppercase",
-    fontWeight: 700,
-  },
-  title: {
-    margin: "4px 0 0",
-    fontSize: "18px",
-    textTransform: "capitalize",
-    fontFamily: "var(--font-title)",
-  },
-  tabs: {
-    padding: "12px 20px",
-    borderBottom: "1px solid var(--border-color)",
-    display: "flex",
-    gap: "8px",
-  },
-  body: {
-    flex: 1,
-    overflow: "hidden",
-    padding: "20px",
-  },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "minmax(260px, 0.8fr) minmax(360px, 1.2fr)",
-    gap: "16px",
-    height: "100%",
-  },
-  list: {
-    minHeight: 0,
-    overflowY: "auto",
-    display: "flex",
-    flexDirection: "column",
-    gap: "8px",
-  },
-  item: {
-    textAlign: "left",
-    padding: "12px",
-    borderRadius: "8px",
-    border: "1px solid var(--border-color)",
-    background: "var(--bg-card)",
-    color: "var(--text-primary)",
-    cursor: "pointer",
-  },
-  editor: {
-    minHeight: 0,
-    display: "flex",
-    flexDirection: "column",
-    gap: "10px",
-  },
-  textarea: {
-    minHeight: "180px",
-    resize: "vertical",
-    borderRadius: "8px",
-    border: "1px solid var(--border-color)",
-    background: "var(--bg-card)",
-    color: "var(--text-primary)",
-    padding: "12px",
-    fontFamily: "var(--font-mono)",
-  },
-  textareaLarge: {
-    flex: 1,
-    minHeight: "320px",
-    resize: "none",
-    borderRadius: "8px",
-    border: "1px solid var(--border-color)",
-    background: "var(--bg-card)",
-    color: "var(--text-primary)",
-    padding: "12px",
-    fontFamily: "var(--font-mono)",
-  },
-  actions: {
-    display: "flex",
-    justifyContent: "flex-end",
-    gap: "8px",
-  },
-  empty: {
-    color: "var(--text-muted)",
-    border: "1px dashed var(--border-color)",
-    borderRadius: "8px",
-    padding: "18px",
-    textAlign: "center",
-  },
-  ruleList: {
-    height: "100%",
-    overflowY: "auto",
-    display: "flex",
-    flexDirection: "column",
-    gap: "10px",
-  },
-  ruleRow: {
-    display: "flex",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: "16px",
-    padding: "12px",
-    borderRadius: "8px",
-    border: "1px solid var(--border-color)",
-    background: "var(--bg-card)",
-  },
-  ruleDecision: {
-    marginLeft: "8px",
-    color: "var(--text-muted)",
-    fontSize: "12px",
-  },
-  ruleInput: {
-    margin: "8px 0 0",
-    maxHeight: "120px",
-    overflow: "auto",
-    whiteSpace: "pre-wrap",
-    color: "var(--text-secondary)",
-    fontFamily: "var(--font-mono)",
-    fontSize: "11px",
-  },
+  overlay: { position: "fixed", inset: 0, background: "rgba(2, 6, 23, 0.72)", backdropFilter: "blur(10px)", zIndex: 45, display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" },
+  modal: { width: "min(980px, 100%)", height: "min(760px, 88vh)", background: "var(--bg-secondary)", border: "1px solid var(--border-color)", borderRadius: "8px", boxShadow: "0 24px 80px rgba(0,0,0,0.42)", display: "flex", flexDirection: "column", overflow: "hidden" },
+  header: { padding: "18px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", alignItems: "center", justifyContent: "space-between" },
+  eyebrow: { fontSize: "11px", color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 700 },
+  title: { margin: "4px 0 0", fontSize: "18px", textTransform: "capitalize", fontFamily: "var(--font-title)" },
+  tabs: { padding: "12px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", gap: "8px" },
+  body: { flex: 1, overflow: "hidden", padding: "20px" },
+  grid: { display: "grid", gridTemplateColumns: "minmax(260px, 0.8fr) minmax(360px, 1.2fr)", gap: "16px", height: "100%" },
+  list: { minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px" },
+  item: { textAlign: "left", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color)", background: "var(--bg-card)", color: "var(--text-primary)", cursor: "pointer" },
+  editor: { minHeight: 0, display: "flex", flexDirection: "column", gap: "10px" },
+  textarea: { minHeight: "180px", resize: "vertical", borderRadius: "8px", border: "1px solid var(--border-color)", background: "var(--bg-card)", color: "var(--text-primary)", padding: "12px", fontFamily: "var(--font-mono)" },
+  textareaLarge: { flex: 1, minHeight: "320px", resize: "none", borderRadius: "8px", border: "1px solid var(--border-color)", background: "var(--bg-card)", color: "var(--text-primary)", padding: "12px", fontFamily: "var(--font-mono)" },
+  actions: { display: "flex", justifyContent: "flex-end", gap: "8px" },
+  empty: { color: "var(--text-muted)", border: "1px dashed var(--border-color)", borderRadius: "8px", padding: "18px", textAlign: "center" },
+  ruleList: { height: "100%", overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px" },
+  ruleRow: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "16px", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color)", background: "var(--bg-card)" },
+  ruleDecision: { marginLeft: "8px", color: "var(--text-muted)", fontSize: "12px" },
+  ruleInput: { margin: "8px 0 0", maxHeight: "120px", overflow: "auto", whiteSpace: "pre-wrap", color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: "11px" },
 };
 
 export default App;
